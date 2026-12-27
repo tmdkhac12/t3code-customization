@@ -307,6 +307,7 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import * as SourceControlService from "./git/SourceControlService.ts";
 import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
@@ -3502,6 +3503,7 @@ const layerWsRpc = (
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
         const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+        const sourceControl = yield* SourceControlService.SourceControlService;
         const review = yield* ReviewService.ReviewService;
         const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
         const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
@@ -5053,6 +5055,41 @@ const layerWsRpc = (
             vcsProvisioning
               .initRepository(input)
               .pipe(Effect.tap(() => refreshStatusForCwd(input.cwd))),
+          [WS_METHODS.vcsGetSourceControlState]: (input) =>
+            sourceControl.getSourceControlState(input),
+          [WS_METHODS.vcsGetCommitGraph]: (input) => sourceControl.getCommitGraph(input),
+          [WS_METHODS.vcsGetCommitFiles]: (input) => sourceControl.getCommitFiles(input),
+          [WS_METHODS.vcsGetFileDiff]: (input) => sourceControl.getFileDiff(input),
+          [WS_METHODS.vcsStageFiles]: (input) =>
+            sourceControl
+              .stageFiles(input)
+              .pipe(
+                Effect.tap(() => refreshStatusForCwd(input.cwd).pipe(Effect.ignore({ log: true }))),
+              ),
+          [WS_METHODS.vcsUnstageFiles]: (input) =>
+            sourceControl
+              .unstageFiles(input)
+              .pipe(
+                Effect.tap(() => refreshStatusForCwd(input.cwd).pipe(Effect.ignore({ log: true }))),
+              ),
+          [WS_METHODS.vcsDiscardFiles]: (input) =>
+            sourceControl
+              .discardFiles(input)
+              .pipe(
+                Effect.tap(() => refreshStatusForCwd(input.cwd).pipe(Effect.ignore({ log: true }))),
+              ),
+          [WS_METHODS.vcsFetch]: (input) =>
+            sourceControl
+              .fetch(input)
+              .pipe(
+                Effect.tap(() => refreshStatusForCwd(input.cwd).pipe(Effect.ignore({ log: true }))),
+              ),
+          [WS_METHODS.vcsCommit]: (input) =>
+            sourceControl
+              .commit(input)
+              .pipe(
+                Effect.ensuring(refreshStatusForCwd(input.cwd).pipe(Effect.ignore({ log: true }))),
+              ),
           [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
           [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
           [WS_METHODS.previewOpen]: (input) => previewManager.open(input),

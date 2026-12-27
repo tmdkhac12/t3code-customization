@@ -35,6 +35,7 @@ import {
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
+  clearPendingUserInputSelectedOptions,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -212,14 +213,46 @@ export function usePendingUserInputDraft(scope: PendingUserInputDraftScope) {
   const questionPreparations = useQuestionAttachmentPreparation(
     useShallow(selectQuestionPreparations(keys)),
   );
-  return deriveActivePendingDraft(
-    scope,
-    storedPendingAnswerDrafts,
-    activePendingQuestionIndex,
-    questionComposerDrafts,
-    questionUploadsBlocked,
-    questionPreparations,
-  );
+  const onSelectPendingUserInputQuestionIndex = useStableCallback((nextQuestionIndex: number) => {
+    const prompt = scope.activePendingUserInput;
+    if (!prompt || prompt.questions.length === 0) return;
+    const clampedIndex = Math.max(0, Math.min(nextQuestionIndex, prompt.questions.length - 1));
+    usePendingUserInputQuestionIndex.setState((existing) => ({
+      ...existing,
+      [requestKey]: clampedIndex,
+    }));
+  });
+  const onSelectPendingUserInputOtherOption = useStableCallback((questionId: string) => {
+    const prompt = scope.activePendingUserInput;
+    if (!prompt) return;
+    const question = prompt.questions.find((entry) => entry.id === questionId);
+    if (!question || question.allowCustomAnswer === false || question.multiSelect) return;
+    usePendingUserInputAnswers.setState((existing) => {
+      const currentDraft = existing[requestKey]?.[questionId];
+      if (!currentDraft?.selectedOptionValues || currentDraft.selectedOptionValues.length === 0) {
+        return existing;
+      }
+      return {
+        ...existing,
+        [requestKey]: {
+          ...existing[requestKey],
+          [questionId]: clearPendingUserInputSelectedOptions(question, currentDraft),
+        },
+      };
+    });
+  });
+  return {
+    ...deriveActivePendingDraft(
+      scope,
+      storedPendingAnswerDrafts,
+      activePendingQuestionIndex,
+      questionComposerDrafts,
+      questionUploadsBlocked,
+      questionPreparations,
+    ),
+    onSelectPendingUserInputQuestionIndex,
+    onSelectPendingUserInputOtherOption,
+  };
 }
 
 // Request callbacks read drafts when called, so the chat view never subscribes to them.
@@ -546,18 +579,41 @@ export function usePendingThreadRequests(input: {
   const onDismissUserInputStable = useStableCallback(onDismissUserInput);
 
   const setActivePendingUserInputQuestionIndex = (nextQuestionIndex: number) => {
-    if (!activePendingUserInput) {
+    if (!activePendingUserInput || activePendingUserInput.questions.length === 0) {
       return;
     }
+    const clampedIndex = Math.max(
+      0,
+      Math.min(nextQuestionIndex, activePendingUserInput.questions.length - 1),
+    );
     setPendingUserInputQuestionIndexByRequestId((existing) => ({
       ...existing,
-      [activePendingRequestKey]: nextQuestionIndex,
+      [activePendingRequestKey]: clampedIndex,
     }));
   };
 
   const onSelectActivePendingUserInputOption = (questionId: string, optionValue: string) => {
     if (!activePendingUserInput) {
       return false;
+    }
+    const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
+    if (!question) {
+      return false;
+    }
+    // Multi-select keeps suggested checkboxes and the custom Other answer active together.
+    if (question.multiSelect) {
+      setPendingUserInputAnswersByRequestId((existing) => ({
+        ...existing,
+        [activePendingRequestKey]: {
+          ...existing[activePendingRequestKey],
+          [questionId]: togglePendingUserInputOptionSelection(
+            question,
+            existing[activePendingRequestKey]?.[questionId],
+            optionValue,
+          ),
+        },
+      }));
+      return true;
     }
     // The option replaces the custom answer. Anything typed there is the user's text, so it
     // goes back to the thread draft instead of vanishing, with what was attached to it.
@@ -617,24 +673,17 @@ export function usePendingThreadRequests(input: {
         );
       }
     }
-    setPendingUserInputAnswersByRequestId((existing) => {
-      const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
-      if (!question) {
-        return existing;
-      }
-
-      return {
-        ...existing,
-        [activePendingRequestKey]: {
-          ...existing[activePendingRequestKey],
-          [questionId]: togglePendingUserInputOptionSelection(
-            question,
-            existing[activePendingRequestKey]?.[questionId],
-            optionValue,
-          ),
-        },
-      };
-    });
+    setPendingUserInputAnswersByRequestId((existing) => ({
+      ...existing,
+      [activePendingRequestKey]: {
+        ...existing[activePendingRequestKey],
+        [questionId]: togglePendingUserInputOptionSelection(
+          question,
+          existing[activePendingRequestKey]?.[questionId],
+          optionValue,
+        ),
+      },
+    }));
     promptRef.current = "";
     composerRef.current?.resetCursorState({ cursor: 0 });
     return true;

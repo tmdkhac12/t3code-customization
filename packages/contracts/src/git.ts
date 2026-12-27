@@ -555,3 +555,193 @@ export const GitActionProgressEvent = Schema.Union([
   GitActionFailedEvent,
 ]);
 export type GitActionProgressEvent = typeof GitActionProgressEvent.Type;
+
+const SOURCE_CONTROL_COMMIT_GRAPH_MAX_LIMIT = 200;
+
+const SourceControlFileStatus = Schema.Literals([
+  "added",
+  "modified",
+  "deleted",
+  "renamed",
+  "copied",
+  "untracked",
+  "typechange",
+  "unmerged",
+]);
+export type SourceControlFileStatus = typeof SourceControlFileStatus.Type;
+
+const SourceControlFileEntry = Schema.Struct({
+  path: GitFilePath,
+  oldPath: Schema.optional(GitFilePath),
+  status: SourceControlFileStatus,
+  code: Schema.String,
+  insertions: Schema.optional(NonNegativeInt),
+  deletions: Schema.optional(NonNegativeInt),
+});
+export type SourceControlFileEntry = typeof SourceControlFileEntry.Type;
+
+export const VcsGetSourceControlStateInput = Schema.Struct({
+  cwd: NonBlankString,
+});
+export type VcsGetSourceControlStateInput = typeof VcsGetSourceControlStateInput.Type;
+
+export const VcsGetSourceControlStateResult = Schema.Struct({
+  isGitRepo: Schema.Boolean,
+  branch: Schema.NullOr(Schema.String),
+  upstream: Schema.NullOr(Schema.String),
+  headSha: Schema.NullOr(Schema.String),
+  aheadCount: NonNegativeInt,
+  behindCount: NonNegativeInt,
+  isDetached: Schema.Boolean,
+  staged: Schema.Array(SourceControlFileEntry),
+  unstaged: Schema.Array(SourceControlFileEntry),
+  conflicts: Schema.Array(SourceControlFileEntry),
+});
+export type VcsGetSourceControlStateResult = typeof VcsGetSourceControlStateResult.Type;
+
+const SourceControlCommitGraphScope = Schema.Literals(["auto", "all", "current", "branch"]);
+
+const SourceControlCommitRefKind = Schema.Literals(["head", "local", "remote", "tag"]);
+
+const SourceControlCommitRef = Schema.Struct({
+  name: Schema.String,
+  kind: SourceControlCommitRefKind,
+  isCurrent: Schema.optional(Schema.Boolean),
+});
+export type SourceControlCommitRef = typeof SourceControlCommitRef.Type;
+
+const SourceControlCommitEntry = Schema.Struct({
+  sha: Schema.String,
+  shortSha: Schema.String,
+  parents: Schema.Array(Schema.String),
+  subject: Schema.String,
+  body: Schema.String,
+  authorName: Schema.String,
+  authorEmail: Schema.String,
+  authorDate: Schema.String,
+  committedDate: Schema.String,
+  refs: Schema.Array(SourceControlCommitRef),
+});
+export type SourceControlCommitEntry = typeof SourceControlCommitEntry.Type;
+
+export const VcsGetCommitGraphInput = Schema.Struct({
+  cwd: NonBlankString,
+  limit: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(SOURCE_CONTROL_COMMIT_GRAPH_MAX_LIMIT)),
+  ),
+  skip: Schema.optional(NonNegativeInt),
+  scope: Schema.optional(SourceControlCommitGraphScope),
+  ref: Schema.optional(GitRefName),
+});
+export type VcsGetCommitGraphInput = typeof VcsGetCommitGraphInput.Type;
+
+export const VcsGetCommitGraphResult = Schema.Struct({
+  headSha: Schema.NullOr(Schema.String),
+  currentBranch: Schema.NullOr(Schema.String),
+  commits: Schema.Array(SourceControlCommitEntry),
+  hasMore: Schema.Boolean,
+});
+export type VcsGetCommitGraphResult = typeof VcsGetCommitGraphResult.Type;
+
+const SourceControlCommitFileStatus = Schema.Literals([
+  "added",
+  "modified",
+  "deleted",
+  "renamed",
+  "copied",
+  "typechange",
+]);
+export type SourceControlCommitFileStatus = typeof SourceControlCommitFileStatus.Type;
+
+const SourceControlCommitFileEntry = Schema.Struct({
+  path: GitFilePath,
+  oldPath: Schema.optional(GitFilePath),
+  status: SourceControlCommitFileStatus,
+  insertions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+export type SourceControlCommitFileEntry = typeof SourceControlCommitFileEntry.Type;
+
+export const VcsGetCommitFilesInput = Schema.Struct({
+  cwd: NonBlankString,
+  commitSha: TrimmedNonEmptyStringSchema,
+});
+export type VcsGetCommitFilesInput = typeof VcsGetCommitFilesInput.Type;
+
+export const VcsGetCommitFilesResult = Schema.Struct({
+  commitSha: Schema.String,
+  files: Schema.Array(SourceControlCommitFileEntry),
+});
+export type VcsGetCommitFilesResult = typeof VcsGetCommitFilesResult.Type;
+
+const SourceControlFileDiffScope = Schema.Literals(["staged", "unstaged", "untracked", "commit"]);
+export type SourceControlFileDiffScope = typeof SourceControlFileDiffScope.Type;
+
+export const VcsGetFileDiffInput = Schema.Struct({
+  cwd: NonBlankString,
+  path: GitFilePath,
+  scope: SourceControlFileDiffScope,
+  commitSha: Schema.optional(TrimmedNonEmptyStringSchema),
+});
+export type VcsGetFileDiffInput = typeof VcsGetFileDiffInput.Type;
+
+export const VcsGetFileDiffResult = Schema.Struct({
+  path: Schema.String,
+  patch: Schema.String,
+  isBinary: Schema.Boolean,
+  truncated: Schema.Boolean,
+});
+export type VcsGetFileDiffResult = typeof VcsGetFileDiffResult.Type;
+
+export const VcsMutationOkResult = Schema.Struct({
+  ok: Schema.Literal(true),
+});
+export type VcsMutationOkResult = typeof VcsMutationOkResult.Type;
+
+export const VcsStageFilesInput = Schema.Struct({
+  cwd: NonBlankString,
+  paths: Schema.optional(Schema.Array(GitFilePath)),
+  all: Schema.optional(Schema.Boolean),
+});
+export type VcsStageFilesInput = typeof VcsStageFilesInput.Type;
+
+export const VcsUnstageFilesInput = Schema.Struct({
+  cwd: NonBlankString,
+  paths: Schema.optional(Schema.Array(GitFilePath)),
+  all: Schema.optional(Schema.Boolean),
+});
+export type VcsUnstageFilesInput = typeof VcsUnstageFilesInput.Type;
+
+const VcsDiscardFileTarget = Schema.Struct({
+  path: GitFilePath,
+  untracked: Schema.optional(Schema.Boolean),
+});
+
+export const VcsDiscardFilesInput = Schema.Struct({
+  cwd: NonBlankString,
+  files: Schema.optional(Schema.Array(VcsDiscardFileTarget)),
+  all: Schema.optional(Schema.Boolean),
+});
+export type VcsDiscardFilesInput = typeof VcsDiscardFilesInput.Type;
+
+export const VcsFetchInput = Schema.Struct({
+  cwd: NonBlankString,
+  all: Schema.optional(Schema.Boolean),
+  prune: Schema.optional(Schema.Boolean),
+});
+export type VcsFetchInput = typeof VcsFetchInput.Type;
+
+export const VcsCommitInput = Schema.Struct({
+  cwd: NonBlankString,
+  message: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000)),
+  amend: Schema.optional(Schema.Boolean),
+  stageAllIfNoneStaged: Schema.optional(Schema.Boolean),
+  push: Schema.optional(Schema.Boolean),
+});
+export type VcsCommitInput = typeof VcsCommitInput.Type;
+
+export const VcsCommitResult = Schema.Struct({
+  commitSha: Schema.String,
+  pushed: Schema.Boolean,
+});
+export type VcsCommitResult = typeof VcsCommitResult.Type;

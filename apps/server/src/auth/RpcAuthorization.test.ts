@@ -117,6 +117,28 @@ describe("RPC authorization scopes", () => {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
   });
+
+  it("keeps source control reads behind read/filesystem scopes and mutations behind source-control write scope", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.vcsGetSourceControlState)).toBe(
+      AuthOrchestrationReadScope,
+    );
+    for (const method of [
+      WS_METHODS.vcsGetCommitGraph,
+      WS_METHODS.vcsGetCommitFiles,
+      WS_METHODS.vcsGetFileDiff,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthFilesystemReadScope);
+    }
+    for (const method of [
+      WS_METHODS.vcsStageFiles,
+      WS_METHODS.vcsUnstageFiles,
+      WS_METHODS.vcsDiscardFiles,
+      WS_METHODS.vcsFetch,
+      WS_METHODS.vcsCommit,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthSourceControlWriteScope);
+    }
+  });
 });
 
 it("requires operate permission for host retry while preserving read-only listing", () => {

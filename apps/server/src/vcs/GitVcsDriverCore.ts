@@ -38,8 +38,29 @@ import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitCommandError,
   type GitCommandFailureReason,
+  type SourceControlCommitEntry,
+  type SourceControlCommitFileEntry,
+  type SourceControlCommitFileStatus,
+  type SourceControlCommitRef,
+  type SourceControlFileEntry,
+  type SourceControlFileStatus,
+  type VcsCommitInput,
+  type VcsCommitResult,
   type VcsCreateWorktreeInput,
+  type VcsDiscardFilesInput,
+  type VcsFetchInput,
+  type VcsGetCommitFilesInput,
+  type VcsGetCommitFilesResult,
+  type VcsGetCommitGraphInput,
+  type VcsGetCommitGraphResult,
+  type VcsGetFileDiffInput,
+  type VcsGetFileDiffResult,
+  type VcsGetSourceControlStateInput,
+  type VcsGetSourceControlStateResult,
+  type VcsMutationOkResult,
   type VcsRef,
+  type VcsStageFilesInput,
+  type VcsUnstageFilesInput,
 } from "@t3tools/contracts/git";
 import type {
   ReviewBranchCommitsInput,
@@ -88,7 +109,9 @@ import {
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { windowsMountFor } from "../workspace/windowsDriveMount.ts";
+import type { WithLocalChanges } from "../workspace/workspaceLease.ts";
 
 const CHECKPOINT_REFS_PREFIX_SLASH = `${CHECKPOINT_REFS_PREFIX}/`;
 
@@ -190,6 +213,11 @@ const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
 const truncateReviewSubject = (subject: string) =>
   graphemePrefix(subject, REVIEW_BRANCH_SUBJECT_LIMIT);
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
+const SOURCE_CONTROL_FILE_DIFF_MAX_BYTES = 512 * 1024;
+const SOURCE_CONTROL_COMMIT_GRAPH_DEFAULT_LIMIT = 60;
+const SOURCE_CONTROL_COMMIT_GRAPH_MAX_LIMIT = 200;
+const SOURCE_CONTROL_COMMIT_GRAPH_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
+const SOURCE_CONTROL_STATUS_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
 // Client patch parsers drop blank context lines under diff.suppressBlankEmpty and summaries under diff.submodule.
@@ -733,6 +761,211 @@ const refuseRevisionAsNewBranchName = (operation: string, cwd: string, branch: s
         }),
       )
     : Effect.void;
+
+const hasUnsafeGitRevisionChar = (value: string): boolean => {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (
+      code <= 0x20 ||
+      code === 0x7f ||
+      code === 0x2a /* * */ ||
+      code === 0x3f /* ? */ ||
+      code === 0x5b /* [ */ ||
+      code === 0x5c /* \ */ ||
+      /\s/.test(value[index]!)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const validateSafeGitRevision = (operation: string, cwd: string, revision: string) =>
+  revision.length === 0 ||
+  revision.startsWith("-") ||
+  revision.includes("..") ||
+  revision.includes("@{") ||
+  hasUnsafeGitRevisionChar(revision)
+    ? Effect.fail(
+        new GitCommandError({
+          operation,
+          command: "git",
+          cwd,
+          detail: "Invalid Git revision.",
+        }),
+      )
+    : Effect.void;
+
+const isDisallowedGitSegment = (segment: string) =>
+  segment === "." || segment === ".." || segment.toLowerCase().replace(/[. ]+$/, "") === ".git";
+
+const hasDisallowedRepoRelativePath = (relativePath: string) => {
+  const segments = relativePath.split(/[/\\]/).filter((segment) => segment.length > 0);
+  return segments.length === 0 || segments.some(isDisallowedGitSegment);
+};
+
+const validateGitPaths = (operation: string, cwd: string, paths: ReadonlyArray<string>) =>
+  paths.some((value) => value.length === 0 || value.includes("\0"))
+    ? Effect.fail(
+        new GitCommandError({
+          operation,
+          command: "git",
+          cwd,
+          detail: "Invalid repository file path.",
+        }),
+      )
+    : Effect.void;
+
+function parseSourceControlFileStatus(codeChar: string): SourceControlFileStatus {
+  switch (codeChar) {
+    case "A":
+      return "added";
+    case "M":
+      return "modified";
+    case "D":
+      return "deleted";
+    case "R":
+      return "renamed";
+    case "C":
+      return "copied";
+    case "T":
+      return "typechange";
+    case "U":
+      return "unmerged";
+    case "?":
+      return "untracked";
+    default:
+      return "modified";
+  }
+}
+
+function parseSourceControlCommitFileStatus(statusCode: string): SourceControlCommitFileStatus {
+  switch (statusCode[0]) {
+    case "A":
+      return "added";
+    case "D":
+      return "deleted";
+    case "R":
+      return "renamed";
+    case "C":
+      return "copied";
+    case "T":
+      return "typechange";
+    default:
+      return "modified";
+  }
+}
+
+function parseSourceControlNumstat(
+  stdout: string,
+): Map<string, { readonly insertions: number; readonly deletions: number }> {
+  const stats = new Map<string, { readonly insertions: number; readonly deletions: number }>();
+  const fields = stdout.split("\0");
+  for (let index = 0; index < fields.length; index++) {
+    const rawField = fields[index]!;
+    const field = index === 0 ? rawField.replace(/^[\r\n]+/, "") : rawField;
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(field);
+    if (!match) continue;
+    let filePath = match[3]!;
+    if (filePath === "") {
+      // With -z, rename/copy entries emit empty path followed by NUL oldPath NUL newPath.
+      index++;
+      filePath = fields[++index] ?? "";
+    }
+    if (filePath.length === 0 || match[1] === "-" || match[2] === "-") continue;
+    stats.set(filePath, {
+      insertions: Number(match[1]),
+      deletions: Number(match[2]),
+    });
+  }
+  return stats;
+}
+
+function parseSourceControlCommitDecorations(raw: string): SourceControlCommitRef[] {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return [];
+  const refs: SourceControlCommitRef[] = [];
+  for (const part of trimmed.split(", ")) {
+    const token = part.trim();
+    if (token.length === 0) continue;
+    if (token === "HEAD") {
+      refs.push({ name: "HEAD", kind: "head", isCurrent: true });
+      continue;
+    }
+    if (token.startsWith("HEAD -> ")) {
+      const target = token.slice("HEAD -> ".length);
+      if (target.startsWith("refs/heads/")) {
+        refs.push({ name: target.slice("refs/heads/".length), kind: "local", isCurrent: true });
+      } else {
+        refs.push({ name: target, kind: "head", isCurrent: true });
+      }
+      continue;
+    }
+    if (token.startsWith("tag: ")) {
+      const rawTag = token.slice("tag: ".length);
+      const name = rawTag.startsWith("refs/tags/") ? rawTag.slice("refs/tags/".length) : rawTag;
+      refs.push({ name, kind: "tag" });
+      continue;
+    }
+    if (token.startsWith("refs/heads/")) {
+      refs.push({ name: token.slice("refs/heads/".length), kind: "local" });
+      continue;
+    }
+    if (token.startsWith("refs/remotes/")) {
+      const remoteName = token.slice("refs/remotes/".length);
+      if (remoteName.endsWith("/HEAD") || remoteName.includes(" -> ")) continue;
+      refs.push({ name: remoteName, kind: "remote" });
+      continue;
+    }
+    if (token.startsWith(CHECKPOINT_REFS_PREFIX_SLASH) || token === "refs/stash") {
+      continue;
+    }
+  }
+  return refs;
+}
+
+function isBinaryGitPatch(patch: string): boolean {
+  return /^(?:Binary files .* differ|GIT binary patch)$/m.test(patch);
+}
+
+function truncateUtf8ToBytes(
+  value: string,
+  maxBytes: number,
+): { text: string; truncated: boolean } {
+  if (NodeBuffer.Buffer.byteLength(value, "utf8") <= maxBytes) {
+    return { text: value, truncated: false };
+  }
+  const encoded = NodeBuffer.Buffer.from(value, "utf8").subarray(0, maxBytes);
+  // Decode back and trim a potentially split trailing UTF-8 sequence.
+  let decoded = encoded.toString("utf8");
+  while (decoded.length > 0 && NodeBuffer.Buffer.byteLength(decoded, "utf8") > maxBytes) {
+    decoded = decoded.slice(0, -1);
+  }
+  if (decoded.endsWith("\uFFFD")) {
+    decoded = decoded.slice(0, -1);
+  }
+  return { text: decoded, truncated: true };
+}
+
+function formatUntrackedFileUnifiedDiff(
+  filePath: string,
+  content: string,
+  alreadyTruncated: boolean,
+  maxBytes: number,
+): { readonly patch: string; readonly truncated: boolean } {
+  const header = `diff --git a/${filePath} b/${filePath}\nnew file mode 100644\n--- /dev/null\n+++ b/${filePath}\n`;
+  if (content.length === 0) {
+    return { patch: header, truncated: alreadyTruncated };
+  }
+  const hasTrailingNewline = content.endsWith("\n");
+  const normalized = hasTrailingNewline ? content.slice(0, -1) : content;
+  const lines = normalized.split("\n");
+  const hunkHeader = `@@ -0,0 +1,${lines.length} @@\n`;
+  const body = `${lines.map((line) => `+${line}`).join("\n")}\n${hasTrailingNewline ? "" : "\\ No newline at end of file\n"}`;
+  const combined = `${header}${hunkHeader}${body}`;
+  const capped = truncateUtf8ToBytes(combined, maxBytes);
+  return { patch: capped.text, truncated: alreadyTruncated || capped.truncated };
+}
 
 function sanitizeRemoteName(value: string): string {
   const sanitized = value
@@ -12440,6 +12673,1144 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
+  const resolveSourceControlRepository = Effect.fn("GitVcsDriver.resolveSourceControlRepository")(
+    function* (cwd: string, needsCurrentBranch: boolean) {
+      const repository = yield* resolveReviewRepository(cwd, needsCurrentBranch);
+      if (repository?.worktreeRoot) return repository;
+      const cacheKey = normalizeRepositoryPathsCacheKey(cwd);
+      yield* Cache.invalidate(repositoryPathsRefreshCache, cacheKey);
+      yield* Cache.invalidate(repositoryPathsCache, cacheKey);
+      return yield* resolveReviewRepository(cwd, needsCurrentBranch);
+    },
+  );
+
+  const resolveSourceControlRepoRoot = Effect.fn("GitVcsDriver.resolveSourceControlRepoRoot")(
+    function* (operation: string, cwd: string) {
+      const repository = yield* resolveSourceControlRepository(cwd, false);
+      if (!repository?.worktreeRoot) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git",
+          cwd,
+          reason: "not_a_repository",
+          detail: "Directory is not a Git repository.",
+        });
+      }
+      return repository.worktreeRoot;
+    },
+  );
+
+  const resolveSafeRepoFilePath = Effect.fn("GitVcsDriver.resolveSafeRepoFilePath")(function* (
+    operation: string,
+    repoRoot: string,
+    relativePath: string,
+  ) {
+    if (
+      relativePath.length === 0 ||
+      relativePath.includes("\0") ||
+      path.isAbsolute(relativePath) ||
+      /^[A-Za-z]:/.test(relativePath)
+    ) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git",
+        cwd: repoRoot,
+        detail: "Path must stay within the repository root.",
+      });
+    }
+    if (hasDisallowedRepoRelativePath(relativePath)) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git",
+        cwd: repoRoot,
+        detail: "Path must stay within the repository root.",
+      });
+    }
+    const realRepoRoot = yield* fileSystem.realPath(repoRoot).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GitCommandError({
+            operation,
+            command: "git",
+            cwd: repoRoot,
+            detail: "Failed to resolve the repository root.",
+            cause,
+          }),
+      ),
+    );
+    const candidate = path.resolve(realRepoRoot, relativePath);
+    if (
+      !isWithinRoot(path, candidate, realRepoRoot) ||
+      candidate === realRepoRoot ||
+      hasDisallowedRepoRelativePath(path.relative(realRepoRoot, candidate))
+    ) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git",
+        cwd: repoRoot,
+        detail: "Path must stay within the repository root.",
+      });
+    }
+    const parentDir = path.dirname(candidate);
+    const realParent = yield* fileSystem.realPath(parentDir).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.succeed(null)
+            : Effect.fail(
+                new GitCommandError({
+                  operation,
+                  command: "git",
+                  cwd: repoRoot,
+                  detail: "Failed to verify the repository file path.",
+                  cause,
+                }),
+              ),
+      }),
+    );
+    if (
+      realParent !== null &&
+      (!isWithinRoot(path, realParent, realRepoRoot) ||
+        (realParent !== realRepoRoot &&
+          hasDisallowedRepoRelativePath(path.relative(realRepoRoot, realParent))))
+    ) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git",
+        cwd: repoRoot,
+        detail: "Path must stay within the repository root.",
+      });
+    }
+    return { realRepoRoot, candidate, parentExists: realParent !== null } as const;
+  });
+
+  const readBoundedFileBytes = Effect.fn("GitVcsDriver.readBoundedFileBytes")(function* (
+    operation: string,
+    cwd: string,
+    filePath: string,
+    maxBytes: number,
+  ) {
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(filePath, { flag: "r" });
+        const chunks: Array<Uint8Array> = [];
+        let totalRead = 0;
+        let truncated = false;
+        while (totalRead <= maxBytes) {
+          const remaining = maxBytes + 1 - totalRead;
+          const chunkSize = Math.min(remaining, 32 * 1024);
+          const buffer = new Uint8Array(chunkSize);
+          const bytesRead = Number(yield* file.read(buffer));
+          if (bytesRead === 0) break;
+          if (totalRead + bytesRead > maxBytes) {
+            const keep = maxBytes - totalRead;
+            if (keep > 0) chunks.push(buffer.subarray(0, keep));
+            totalRead = maxBytes;
+            truncated = true;
+            break;
+          }
+          chunks.push(bytesRead === chunkSize ? buffer : buffer.subarray(0, bytesRead));
+          totalRead += bytesRead;
+        }
+        const combined = new Uint8Array(totalRead);
+        let offset = 0;
+        for (const chunk of chunks) {
+          combined.set(chunk, offset);
+          offset += chunk.length;
+        }
+        return { bytes: combined, truncated } as const;
+      }),
+    ).pipe(
+      Effect.mapError(
+        (cause) =>
+          new GitCommandError({
+            operation,
+            command: "read-file",
+            cwd,
+            detail: "Failed to read untracked file contents.",
+            cause,
+          }),
+      ),
+    );
+  });
+
+  const getSourceControlState: GitVcsDriver.GitVcsDriver["Service"]["getSourceControlState"] =
+    Effect.fn("GitVcsDriver.getSourceControlState")(function* (
+      input: VcsGetSourceControlStateInput,
+    ) {
+      const repository = yield* resolveSourceControlRepository(input.cwd, false);
+      if (!repository?.worktreeRoot) {
+        return {
+          isGitRepo: false,
+          branch: null,
+          upstream: null,
+          headSha: null,
+          aheadCount: 0,
+          behindCount: 0,
+          isDetached: false,
+          staged: [],
+          unstaged: [],
+          conflicts: [],
+        } satisfies VcsGetSourceControlStateResult;
+      }
+      const cwd = repository.worktreeRoot;
+      const [statusResult, stagedNumstatResult, unstagedNumstatResult] = yield* Effect.all(
+        [
+          executeGit(
+            "GitVcsDriver.getSourceControlState.status",
+            cwd,
+            ["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"],
+            { maxOutputBytes: SOURCE_CONTROL_STATUS_MAX_OUTPUT_BYTES },
+          ),
+          executeGit(
+            "GitVcsDriver.getSourceControlState.stagedNumstat",
+            cwd,
+            ["diff", "--cached", "--numstat", "-z"],
+            { allowNonZeroExit: true, maxOutputBytes: SOURCE_CONTROL_STATUS_MAX_OUTPUT_BYTES },
+          ),
+          executeGit(
+            "GitVcsDriver.getSourceControlState.unstagedNumstat",
+            cwd,
+            ["diff", "--numstat", "-z"],
+            { allowNonZeroExit: true, maxOutputBytes: SOURCE_CONTROL_STATUS_MAX_OUTPUT_BYTES },
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      const stagedStats =
+        stagedNumstatResult.exitCode === 0
+          ? parseSourceControlNumstat(stagedNumstatResult.stdout)
+          : new Map<string, { readonly insertions: number; readonly deletions: number }>();
+      const unstagedStats =
+        unstagedNumstatResult.exitCode === 0
+          ? parseSourceControlNumstat(unstagedNumstatResult.stdout)
+          : new Map<string, { readonly insertions: number; readonly deletions: number }>();
+
+      let branch: string | null = null;
+      let upstream: string | null = null;
+      let headSha: string | null = null;
+      let aheadCount = 0;
+      let behindCount = 0;
+      let isDetached = false;
+      const staged: SourceControlFileEntry[] = [];
+      const unstaged: SourceControlFileEntry[] = [];
+      const conflicts: SourceControlFileEntry[] = [];
+
+      const records = statusResult.stdout.split("\0");
+      for (let index = 0; index < records.length; index++) {
+        const record = records[index]!;
+        if (record.length === 0) continue;
+
+        if (record.startsWith("# ")) {
+          if (record.startsWith("# branch.oid ")) {
+            const value = record.slice("# branch.oid ".length).trim();
+            headSha = value === "(initial)" || value.length === 0 ? null : value;
+          } else if (record.startsWith("# branch.head ")) {
+            const value = record.slice("# branch.head ".length).trim();
+            if (value === "(detached)") {
+              branch = null;
+              isDetached = true;
+            } else {
+              branch = value.length > 0 ? value : null;
+              isDetached = false;
+            }
+          } else if (record.startsWith("# branch.upstream ")) {
+            const value = record.slice("# branch.upstream ".length).trim();
+            upstream = value.length > 0 ? value : null;
+          } else if (record.startsWith("# branch.ab ")) {
+            const ab = parseBranchAb(record.slice("# branch.ab ".length).trim());
+            aheadCount = ab.ahead;
+            behindCount = ab.behind;
+          }
+          continue;
+        }
+
+        if (record.startsWith("1 ")) {
+          const parts = record.split(" ");
+          const xy = parts[1] ?? "..";
+          const filePath = parts.slice(8).join(" ");
+          if (filePath.length === 0) continue;
+          const x = xy[0] ?? ".";
+          const y = xy[1] ?? ".";
+          if (x !== ".") {
+            const stat = stagedStats.get(filePath);
+            staged.push({
+              path: filePath,
+              status: parseSourceControlFileStatus(x),
+              code: xy,
+              ...(stat === undefined
+                ? {}
+                : { insertions: stat.insertions, deletions: stat.deletions }),
+            });
+          }
+          if (y !== ".") {
+            const stat = unstagedStats.get(filePath);
+            unstaged.push({
+              path: filePath,
+              status: parseSourceControlFileStatus(y),
+              code: xy,
+              ...(stat === undefined
+                ? {}
+                : { insertions: stat.insertions, deletions: stat.deletions }),
+            });
+          }
+          continue;
+        }
+
+        if (record.startsWith("2 ")) {
+          const parts = record.split(" ");
+          const xy = parts[1] ?? "..";
+          const filePath = parts.slice(9).join(" ");
+          const origPath = records[++index] ?? "";
+          if (filePath.length === 0) continue;
+          const x = xy[0] ?? ".";
+          const y = xy[1] ?? ".";
+          if (x !== ".") {
+            const stat = stagedStats.get(filePath);
+            staged.push({
+              path: filePath,
+              ...(origPath.length > 0 ? { oldPath: origPath } : {}),
+              status: parseSourceControlFileStatus(x),
+              code: xy,
+              ...(stat === undefined
+                ? {}
+                : { insertions: stat.insertions, deletions: stat.deletions }),
+            });
+          }
+          if (y !== ".") {
+            const stat = unstagedStats.get(filePath);
+            unstaged.push({
+              path: filePath,
+              status: parseSourceControlFileStatus(y),
+              code: xy,
+              ...(stat === undefined
+                ? {}
+                : { insertions: stat.insertions, deletions: stat.deletions }),
+            });
+          }
+          continue;
+        }
+
+        if (record.startsWith("u ")) {
+          const parts = record.split(" ");
+          const xy = parts[1] ?? "UU";
+          const filePath = parts.slice(10).join(" ");
+          if (filePath.length === 0) continue;
+          conflicts.push({
+            path: filePath,
+            status: "unmerged",
+            code: xy,
+          });
+          continue;
+        }
+
+        if (record.startsWith("? ")) {
+          const filePath = record.slice(2);
+          if (filePath.length === 0) continue;
+          unstaged.push({
+            path: filePath,
+            status: "untracked",
+            code: "??",
+          });
+        }
+      }
+
+      return {
+        isGitRepo: true,
+        branch,
+        upstream,
+        headSha,
+        aheadCount,
+        behindCount,
+        isDetached,
+        staged,
+        unstaged,
+        conflicts,
+      } satisfies VcsGetSourceControlStateResult;
+    });
+
+  const getCommitGraph: GitVcsDriver.GitVcsDriver["Service"]["getCommitGraph"] = Effect.fn(
+    "GitVcsDriver.getCommitGraph",
+  )(function* (input: VcsGetCommitGraphInput) {
+    const limit = Math.max(
+      1,
+      Math.min(
+        SOURCE_CONTROL_COMMIT_GRAPH_MAX_LIMIT,
+        input.limit ?? SOURCE_CONTROL_COMMIT_GRAPH_DEFAULT_LIMIT,
+      ),
+    );
+    const skip = Math.max(0, input.skip ?? 0);
+    const scope = input.scope ?? "auto";
+    if (input.ref !== undefined) {
+      yield* validateSafeGitRevision("GitVcsDriver.getCommitGraph", input.cwd, input.ref);
+    }
+    const repository = yield* resolveSourceControlRepository(input.cwd, true);
+    if (!repository?.worktreeRoot) {
+      return {
+        headSha: null,
+        currentBranch: null,
+        commits: [],
+        hasMore: false,
+      } satisfies VcsGetCommitGraphResult;
+    }
+    const cwd = repository.worktreeRoot;
+    const currentBranch = repository.currentBranch;
+    const headResult = yield* executeGit(
+      "GitVcsDriver.getCommitGraph.head",
+      cwd,
+      ["rev-parse", "--verify", "--quiet", "HEAD"],
+      { allowNonZeroExit: true },
+    );
+    const headSha = headResult.exitCode === 0 ? headResult.stdout.trim() || null : null;
+
+    let revArgs: string[];
+    if (scope === "all") {
+      revArgs = [`--exclude=${CHECKPOINT_REFS_PREFIX_SLASH}*`, "--all"];
+    } else if (scope === "current") {
+      if (headSha === null) {
+        return { headSha: null, currentBranch, commits: [], hasMore: false };
+      }
+      revArgs = ["HEAD"];
+    } else if (scope === "branch") {
+      if (!input.ref) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.getCommitGraph",
+          command: "git log",
+          cwd,
+          detail: "Branch scope requires a ref name.",
+        });
+      }
+      revArgs = [input.ref];
+    } else {
+      if (headSha === null) {
+        return { headSha: null, currentBranch, commits: [], hasMore: false };
+      }
+      const candidates = yield* Effect.all(
+        [
+          executeGit(
+            "GitVcsDriver.getCommitGraph.upstream",
+            cwd,
+            ["rev-parse", "--symbolic-full-name", "--verify", "--quiet", "@{u}"],
+            { allowNonZeroExit: true },
+          ),
+          executeGit(
+            "GitVcsDriver.getCommitGraph.originHead",
+            cwd,
+            [
+              "rev-parse",
+              "--symbolic-full-name",
+              "--verify",
+              "--quiet",
+              "refs/remotes/origin/HEAD",
+            ],
+            { allowNonZeroExit: true },
+          ),
+          executeGit(
+            "GitVcsDriver.getCommitGraph.main",
+            cwd,
+            ["rev-parse", "--verify", "--quiet", "refs/heads/main"],
+            { allowNonZeroExit: true },
+          ),
+          executeGit(
+            "GitVcsDriver.getCommitGraph.master",
+            cwd,
+            ["rev-parse", "--verify", "--quiet", "refs/heads/master"],
+            { allowNonZeroExit: true },
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const revSet = new Set<string>(["HEAD"]);
+      const upstreamRef = candidates[0].exitCode === 0 ? candidates[0].stdout.trim() : "";
+      if (upstreamRef.length > 0) revSet.add(upstreamRef);
+      const originHeadRef = candidates[1].exitCode === 0 ? candidates[1].stdout.trim() : "";
+      if (originHeadRef.length > 0) revSet.add(originHeadRef);
+      if (candidates[2].exitCode === 0) revSet.add("refs/heads/main");
+      if (candidates[3].exitCode === 0) revSet.add("refs/heads/master");
+      revArgs = [...revSet];
+    }
+
+    const logResult = yield* executeGit(
+      "GitVcsDriver.getCommitGraph.log",
+      cwd,
+      [
+        "log",
+        "--topo-order",
+        "--decorate=full",
+        "--no-notes",
+        "--no-show-signature",
+        "--encoding=UTF-8",
+        `--max-count=${limit + 1}`,
+        `--skip=${skip}`,
+        "--format=%x1e%H%x1f%h%x1f%P%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%cI%x1f%D%x1f%b",
+        ...revArgs,
+        "--",
+      ],
+      {
+        allowNonZeroExit: true,
+        maxOutputBytes: SOURCE_CONTROL_COMMIT_GRAPH_MAX_OUTPUT_BYTES,
+      },
+    );
+    if (logResult.exitCode !== 0) {
+      if (headSha === null && scope === "all") {
+        return { headSha: null, currentBranch, commits: [], hasMore: false };
+      }
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.getCommitGraph",
+        command: "git log",
+        cwd,
+        exitCode: logResult.exitCode,
+        stdoutLength: logResult.stdout.length,
+        stderrLength: logResult.stderr.length,
+        detail: "Failed to read commit graph.",
+      });
+    }
+
+    const rawRecords = logResult.stdout.split("\x1e").filter((record) => record.length > 0);
+    if (logResult.stdoutTruncated && rawRecords.length > 0) {
+      rawRecords.pop();
+    }
+
+    const parsed: SourceControlCommitEntry[] = [];
+    for (const rawRecord of rawRecords) {
+      const fields = rawRecord.split("\x1f");
+      if (fields.length < 10) continue;
+      const sha = fields[0]!.trim();
+      if (sha.length === 0) continue;
+      const shortSha = fields[1]!.trim();
+      const parentsRaw = fields[2]!.trim();
+      const subject = fields[3]!;
+      const authorName = fields[4]!;
+      const authorEmail = fields[5]!;
+      const authorDate = fields[6]!.trim();
+      const committedDate = fields[7]!.trim();
+      const refsRaw = fields[8]!;
+      const body = fields.slice(9).join("\x1f").replace(/\s+$/, "");
+      parsed.push({
+        sha,
+        shortSha,
+        parents: parentsRaw.length > 0 ? parentsRaw.split(" ").filter(Boolean) : [],
+        subject,
+        body,
+        authorName,
+        authorEmail,
+        authorDate,
+        committedDate,
+        refs: parseSourceControlCommitDecorations(refsRaw),
+      });
+    }
+
+    const hasMore = logResult.stdoutTruncated || parsed.length > limit;
+    return {
+      headSha,
+      currentBranch,
+      commits: parsed.length > limit ? parsed.slice(0, limit) : parsed,
+      hasMore,
+    } satisfies VcsGetCommitGraphResult;
+  });
+
+  const getCommitFiles: GitVcsDriver.GitVcsDriver["Service"]["getCommitFiles"] = Effect.fn(
+    "GitVcsDriver.getCommitFiles",
+  )(function* (input: VcsGetCommitFilesInput) {
+    yield* validateSafeGitRevision("GitVcsDriver.getCommitFiles", input.cwd, input.commitSha);
+    const cwd = yield* resolveSourceControlRepoRoot("GitVcsDriver.getCommitFiles", input.cwd);
+    const resolved = yield* executeGit(
+      "GitVcsDriver.getCommitFiles.resolve",
+      cwd,
+      ["rev-parse", "--verify", "--quiet", `${input.commitSha}^{commit}`],
+      { allowNonZeroExit: true },
+    );
+    const commitSha = resolved.exitCode === 0 ? resolved.stdout.trim() : "";
+    if (commitSha.length === 0) {
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.getCommitFiles",
+        command: "git rev-parse",
+        cwd,
+        reason: "ref_not_found",
+        detail: "Commit not found.",
+      });
+    }
+
+    const [nameStatusResult, numstatResult] = yield* Effect.all(
+      [
+        executeGit(
+          "GitVcsDriver.getCommitFiles.nameStatus",
+          cwd,
+          [
+            "show",
+            "--format=",
+            "--first-parent",
+            "-m",
+            "--find-renames",
+            "--name-status",
+            "-z",
+            commitSha,
+            "--",
+          ],
+          { maxOutputBytes: SOURCE_CONTROL_STATUS_MAX_OUTPUT_BYTES },
+        ),
+        executeGit(
+          "GitVcsDriver.getCommitFiles.numstat",
+          cwd,
+          [
+            "show",
+            "--format=",
+            "--first-parent",
+            "-m",
+            "--find-renames",
+            "--numstat",
+            "-z",
+            commitSha,
+            "--",
+          ],
+          { maxOutputBytes: SOURCE_CONTROL_STATUS_MAX_OUTPUT_BYTES },
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    const numstat = parseSourceControlNumstat(numstatResult.stdout);
+    const files: SourceControlCommitFileEntry[] = [];
+    const tokens = nameStatusResult.stdout.split("\0");
+    for (let index = 0; index < tokens.length; index++) {
+      const rawStatus = tokens[index]!;
+      const statusToken = rawStatus.replace(/^[\r\n]+/, "");
+      if (statusToken.length === 0) continue;
+      const status = parseSourceControlCommitFileStatus(statusToken);
+      if (statusToken.startsWith("R") || statusToken.startsWith("C")) {
+        const oldPath = tokens[++index] ?? "";
+        const newPath = tokens[++index] ?? "";
+        if (newPath.length === 0) continue;
+        const stat = numstat.get(newPath);
+        files.push({
+          path: newPath,
+          ...(oldPath.length > 0 ? { oldPath } : {}),
+          status,
+          insertions: stat?.insertions ?? 0,
+          deletions: stat?.deletions ?? 0,
+        });
+      } else {
+        const filePath = tokens[++index] ?? "";
+        if (filePath.length === 0) continue;
+        const stat = numstat.get(filePath);
+        files.push({
+          path: filePath,
+          status,
+          insertions: stat?.insertions ?? 0,
+          deletions: stat?.deletions ?? 0,
+        });
+      }
+    }
+
+    return { commitSha, files } satisfies VcsGetCommitFilesResult;
+  });
+
+  const getFileDiff: GitVcsDriver.GitVcsDriver["Service"]["getFileDiff"] = Effect.fn(
+    "GitVcsDriver.getFileDiff",
+  )(function* (input: VcsGetFileDiffInput) {
+    yield* validateGitPaths("GitVcsDriver.getFileDiff", input.cwd, [input.path]);
+    const cwd = yield* resolveSourceControlRepoRoot("GitVcsDriver.getFileDiff", input.cwd);
+
+    if (input.scope === "untracked") {
+      const { realRepoRoot, candidate, parentExists } = yield* resolveSafeRepoFilePath(
+        "GitVcsDriver.getFileDiff",
+        cwd,
+        input.path,
+      );
+      if (!parentExists) {
+        return { path: input.path, patch: "", isBinary: false, truncated: false };
+      }
+      const statInfo = yield* fileSystem.lstat(candidate).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.succeed(null)
+              : Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriver.getFileDiff",
+                    command: "lstat",
+                    cwd,
+                    detail: "Failed to inspect untracked file.",
+                    cause,
+                  }),
+                ),
+        }),
+      );
+      if (statInfo === null || statInfo.type === "Directory") {
+        return { path: input.path, patch: "", isBinary: false, truncated: false };
+      }
+      const realTarget = yield* fileSystem.realPath(candidate).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.succeed(null)
+              : Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriver.getFileDiff",
+                    command: "realpath",
+                    cwd,
+                    detail: "Failed to resolve untracked file path.",
+                    cause,
+                  }),
+                ),
+        }),
+      );
+      if (realTarget === null) {
+        return { path: input.path, patch: "", isBinary: false, truncated: false };
+      }
+      if (
+        !isWithinRoot(path, realTarget, realRepoRoot) ||
+        realTarget === realRepoRoot ||
+        hasDisallowedRepoRelativePath(path.relative(realRepoRoot, realTarget))
+      ) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.getFileDiff",
+          command: "realpath",
+          cwd,
+          detail: "Path must stay within the repository root.",
+        });
+      }
+      const targetStat = yield* fileSystem.stat(realTarget).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            cause.reason._tag === "NotFound"
+              ? Effect.succeed(null)
+              : Effect.fail(
+                  new GitCommandError({
+                    operation: "GitVcsDriver.getFileDiff",
+                    command: "stat",
+                    cwd,
+                    detail: "Failed to inspect untracked file.",
+                    cause,
+                  }),
+                ),
+        }),
+      );
+      if (targetStat === null || targetStat.type !== "File") {
+        return { path: input.path, patch: "", isBinary: false, truncated: false };
+      }
+      const { bytes, truncated: readTruncated } = yield* readBoundedFileBytes(
+        "GitVcsDriver.getFileDiff",
+        cwd,
+        realTarget,
+        SOURCE_CONTROL_FILE_DIFF_MAX_BYTES,
+      );
+      if (bytes.includes(0)) {
+        return { path: input.path, patch: "", isBinary: true, truncated: false };
+      }
+      const content = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      const formatted = formatUntrackedFileUnifiedDiff(
+        input.path,
+        content,
+        readTruncated,
+        SOURCE_CONTROL_FILE_DIFF_MAX_BYTES,
+      );
+      return {
+        path: input.path,
+        patch: formatted.patch,
+        isBinary: false,
+        truncated: formatted.truncated,
+      } satisfies VcsGetFileDiffResult;
+    }
+
+    let args: string[];
+    if (input.scope === "staged") {
+      args = [
+        "--literal-pathspecs",
+        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        "diff",
+        "--cached",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        ...PATCH_RENDER_PREFIX_ARGS,
+        "--",
+        input.path,
+      ];
+    } else if (input.scope === "unstaged") {
+      args = [
+        "--literal-pathspecs",
+        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        ...PATCH_RENDER_PREFIX_ARGS,
+        "--",
+        input.path,
+      ];
+    } else {
+      if (!input.commitSha) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.getFileDiff",
+          command: "git show",
+          cwd,
+          detail: "Commit diff scope requires a commitSha.",
+        });
+      }
+      yield* validateSafeGitRevision("GitVcsDriver.getFileDiff", cwd, input.commitSha);
+      const resolved = yield* executeGit(
+        "GitVcsDriver.getFileDiff.resolveCommit",
+        cwd,
+        ["rev-parse", "--verify", "--quiet", `${input.commitSha}^{commit}`],
+        { allowNonZeroExit: true },
+      );
+      const commitSha = resolved.exitCode === 0 ? resolved.stdout.trim() : "";
+      if (commitSha.length === 0) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.getFileDiff",
+          command: "git rev-parse",
+          cwd,
+          reason: "ref_not_found",
+          detail: "Commit not found.",
+        });
+      }
+      args = [
+        "--literal-pathspecs",
+        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        "show",
+        "--format=",
+        "--first-parent",
+        "-m",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        ...PATCH_RENDER_PREFIX_ARGS,
+        commitSha,
+        "--",
+        input.path,
+      ];
+    }
+
+    const result = yield* executeGit("GitVcsDriver.getFileDiff", cwd, args, {
+      maxOutputBytes: SOURCE_CONTROL_FILE_DIFF_MAX_BYTES,
+      appendTruncationMarker: true,
+      stopAtOutputLimit: true,
+    });
+    const rawPatchWithoutMarker =
+      result.stdoutTruncated && result.stdout.endsWith(OUTPUT_TRUNCATED_MARKER)
+        ? result.stdout.slice(0, -OUTPUT_TRUNCATED_MARKER.length)
+        : result.stdout;
+    const rawPatch =
+      input.scope === "commit"
+        ? rawPatchWithoutMarker.replace(/^\r?\n/, "")
+        : rawPatchWithoutMarker;
+    const isBinary = isBinaryGitPatch(rawPatch);
+    return {
+      path: input.path,
+      patch: isBinary ? "" : rawPatch,
+      isBinary,
+      truncated: result.stdoutTruncated,
+    } satisfies VcsGetFileDiffResult;
+  });
+
+  const stageFiles: GitVcsDriver.GitVcsDriver["Service"]["stageFiles"] = Effect.fn(
+    "GitVcsDriver.stageFiles",
+  )(function* (input: VcsStageFilesInput) {
+    const cwd = yield* resolveSourceControlRepoRoot("GitVcsDriver.stageFiles", input.cwd);
+    if (input.all) {
+      yield* executeGit("GitVcsDriver.stageFiles.all", cwd, ["add", "-A"]);
+      return { ok: true as const } satisfies VcsMutationOkResult;
+    }
+    const paths = input.paths ?? [];
+    if (paths.length === 0) {
+      return { ok: true as const } satisfies VcsMutationOkResult;
+    }
+    yield* validateGitPaths("GitVcsDriver.stageFiles", cwd, paths);
+    yield* executeGit("GitVcsDriver.stageFiles.paths", cwd, [
+      "--literal-pathspecs",
+      "add",
+      "--",
+      ...paths,
+    ]);
+    return { ok: true as const } satisfies VcsMutationOkResult;
+  });
+
+  const unstageFiles: GitVcsDriver.GitVcsDriver["Service"]["unstageFiles"] = Effect.fn(
+    "GitVcsDriver.unstageFiles",
+  )(function* (input: VcsUnstageFilesInput) {
+    const cwd = yield* resolveSourceControlRepoRoot("GitVcsDriver.unstageFiles", input.cwd);
+    const paths = input.paths ?? [];
+    if (!input.all && paths.length === 0) {
+      return { ok: true as const } satisfies VcsMutationOkResult;
+    }
+    if (!input.all) {
+      yield* validateGitPaths("GitVcsDriver.unstageFiles", cwd, paths);
+    }
+    const head = yield* executeGit(
+      "GitVcsDriver.unstageFiles.head",
+      cwd,
+      ["rev-parse", "--verify", "--quiet", "HEAD"],
+      { allowNonZeroExit: true },
+    );
+    if (head.exitCode === 0) {
+      const args = input.all
+        ? ["reset", "HEAD", "--"]
+        : ["--literal-pathspecs", "reset", "HEAD", "--", ...paths];
+      yield* executeGit("GitVcsDriver.unstageFiles.reset", cwd, args);
+    } else {
+      const args = input.all
+        ? ["rm", "--cached", "-r", "--ignore-unmatch", "--", "."]
+        : ["--literal-pathspecs", "rm", "--cached", "-r", "--ignore-unmatch", "--", ...paths];
+      yield* executeGit("GitVcsDriver.unstageFiles.rmCached", cwd, args);
+    }
+    return { ok: true as const } satisfies VcsMutationOkResult;
+  });
+
+  const discardFiles: GitVcsDriver.GitVcsDriver["Service"]["discardFiles"] = Effect.fn(
+    "GitVcsDriver.discardFiles",
+  )(function* (input: VcsDiscardFilesInput) {
+    const cwd = yield* resolveSourceControlRepoRoot("GitVcsDriver.discardFiles", input.cwd);
+    if (input.all) {
+      const head = yield* executeGit(
+        "GitVcsDriver.discardFiles.head",
+        cwd,
+        ["rev-parse", "--verify", "--quiet", "HEAD"],
+        { allowNonZeroExit: true },
+      );
+      if (head.exitCode === 0) {
+        yield* executeGit("GitVcsDriver.discardFiles.checkoutAll", cwd, ["checkout", "--", "."]);
+      }
+      yield* executeGit("GitVcsDriver.discardFiles.cleanAll", cwd, ["clean", "-fd"]);
+      return { ok: true as const } satisfies VcsMutationOkResult;
+    }
+    const files = input.files ?? [];
+    if (files.length === 0) {
+      return { ok: true as const } satisfies VcsMutationOkResult;
+    }
+    const trackedPaths: string[] = [];
+    const untrackedPaths: string[] = [];
+    for (const file of files) {
+      if (file.untracked) {
+        untrackedPaths.push(file.path);
+      } else {
+        trackedPaths.push(file.path);
+      }
+    }
+    if (trackedPaths.length > 0) {
+      yield* validateGitPaths("GitVcsDriver.discardFiles", cwd, trackedPaths);
+      yield* executeGit("GitVcsDriver.discardFiles.checkout", cwd, [
+        "--literal-pathspecs",
+        "checkout",
+        "--",
+        ...trackedPaths,
+      ]);
+    }
+    if (untrackedPaths.length > 0) {
+      const resolvedUntracked = yield* Effect.forEach(untrackedPaths, (untrackedPath) =>
+        resolveSafeRepoFilePath("GitVcsDriver.discardFiles", cwd, untrackedPath),
+      );
+      const untrackedListResult = yield* executeGit(
+        "GitVcsDriver.discardFiles.verifyUntracked",
+        cwd,
+        [
+          "--literal-pathspecs",
+          "ls-files",
+          "--others",
+          "--exclude-standard",
+          "-z",
+          "--",
+          ...untrackedPaths,
+        ],
+        { maxOutputBytes: SOURCE_CONTROL_STATUS_MAX_OUTPUT_BYTES },
+      );
+      const confirmedUntracked = new Set(
+        untrackedListResult.stdout.split("\0").filter((entry) => entry.length > 0),
+      );
+      for (const { realRepoRoot, candidate, parentExists } of resolvedUntracked) {
+        if (!parentExists) continue;
+        const statInfo = yield* fileSystem.lstat(candidate).pipe(
+          Effect.catchTags({
+            PlatformError: (cause) =>
+              cause.reason._tag === "NotFound"
+                ? Effect.succeed(null)
+                : Effect.fail(
+                    new GitCommandError({
+                      operation: "GitVcsDriver.discardFiles",
+                      command: "lstat",
+                      cwd,
+                      detail: "Failed to inspect untracked file before deletion.",
+                      cause,
+                    }),
+                  ),
+          }),
+        );
+        if (statInfo === null) continue;
+        const repoRelativePath = path.relative(realRepoRoot, candidate).replaceAll("\\", "/");
+        if (!confirmedUntracked.has(repoRelativePath)) {
+          return yield* new GitCommandError({
+            operation: "GitVcsDriver.discardFiles",
+            command: "rm",
+            cwd,
+            detail: "Refusing to remove a file that is not untracked.",
+          });
+        }
+        if (statInfo.type === "SymbolicLink") {
+          // Remove the symlink entry inside the repo without following it outside.
+          yield* fileSystem.remove(candidate, { recursive: false }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new GitCommandError({
+                  operation: "GitVcsDriver.discardFiles",
+                  command: "rm",
+                  cwd,
+                  detail: "Failed to remove untracked symlink.",
+                  cause,
+                }),
+            ),
+          );
+          continue;
+        }
+        const realTarget = yield* fileSystem.realPath(candidate).pipe(
+          Effect.mapError(
+            (cause) =>
+              new GitCommandError({
+                operation: "GitVcsDriver.discardFiles",
+                command: "realpath",
+                cwd,
+                detail: "Failed to resolve untracked file before deletion.",
+                cause,
+              }),
+          ),
+        );
+        if (
+          !isWithinRoot(path, realTarget, realRepoRoot) ||
+          realTarget === realRepoRoot ||
+          hasDisallowedRepoRelativePath(path.relative(realRepoRoot, realTarget))
+        ) {
+          return yield* new GitCommandError({
+            operation: "GitVcsDriver.discardFiles",
+            command: "rm",
+            cwd,
+            detail: "Path must stay within the repository root.",
+          });
+        }
+        yield* fileSystem.remove(realTarget, { recursive: true }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new GitCommandError({
+                operation: "GitVcsDriver.discardFiles",
+                command: "rm",
+                cwd,
+                detail: "Failed to remove untracked file.",
+                cause,
+              }),
+          ),
+        );
+      }
+    }
+    return { ok: true as const } satisfies VcsMutationOkResult;
+  });
+
+  const fetchSourceControl: GitVcsDriver.GitVcsDriver["Service"]["fetch"] = Effect.fn(
+    "GitVcsDriver.fetch",
+  )(function* (input: VcsFetchInput) {
+    const cwd = yield* resolveSourceControlRepoRoot("GitVcsDriver.fetch", input.cwd);
+    const args = ["fetch"];
+    if (input.all) args.push("--all");
+    if (input.prune) args.push("--prune");
+    yield* withListRefsInvalidation(
+      cwd,
+      executeGitWithStableDiagnostics("GitVcsDriver.fetch", cwd, args, {
+        timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
+      }),
+    );
+    return { ok: true as const } satisfies VcsMutationOkResult;
+  });
+
+  const sourceControlCommit: GitVcsDriver.GitVcsDriver["Service"]["sourceControlCommit"] =
+    Effect.fn("GitVcsDriver.sourceControlCommit")(function* (
+      input: VcsCommitInput,
+      options?: { readonly withLocalChanges?: WithLocalChanges },
+    ) {
+      const cwd = yield* resolveSourceControlRepoRoot(
+        "GitVcsDriver.sourceControlCommit",
+        input.cwd,
+      );
+      const runLocalChanges: WithLocalChanges = options?.withLocalChanges ?? ((effect) => effect);
+      const commitSha = yield* withListRefsInvalidation(
+        cwd,
+        runLocalChanges(
+          Effect.gen(function* () {
+            if (input.amend) {
+              const headCheck = yield* executeGit(
+                "GitVcsDriver.sourceControlCommit.checkHead",
+                cwd,
+                ["rev-parse", "--verify", "--quiet", "HEAD"],
+                { allowNonZeroExit: true },
+              );
+              if (headCheck.exitCode !== 0) {
+                return yield* new GitCommandError({
+                  operation: "GitVcsDriver.sourceControlCommit",
+                  command: "git commit",
+                  cwd,
+                  reason: "ref_not_found",
+                  detail: "Cannot amend because the repository has no commits yet.",
+                });
+              }
+            } else {
+              let hasStaged =
+                (yield* executeGit(
+                  "GitVcsDriver.sourceControlCommit.checkStaged",
+                  cwd,
+                  ["diff", "--cached", "--quiet"],
+                  { allowNonZeroExit: true },
+                )).exitCode !== 0;
+              if (!hasStaged && input.stageAllIfNoneStaged) {
+                yield* executeGit("GitVcsDriver.sourceControlCommit.stageAll", cwd, ["add", "-A"]);
+                hasStaged =
+                  (yield* executeGit(
+                    "GitVcsDriver.sourceControlCommit.checkStagedAfter",
+                    cwd,
+                    ["diff", "--cached", "--quiet"],
+                    { allowNonZeroExit: true },
+                  )).exitCode !== 0;
+              }
+              if (!hasStaged) {
+                const mergeHead = yield* executeGit(
+                  "GitVcsDriver.sourceControlCommit.mergeHead",
+                  cwd,
+                  ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+                  { allowNonZeroExit: true },
+                );
+                if (mergeHead.exitCode !== 0) {
+                  return yield* new GitCommandError({
+                    operation: "GitVcsDriver.sourceControlCommit",
+                    command: "git commit",
+                    cwd,
+                    detail: "There are no staged changes to commit.",
+                  });
+                }
+              }
+            }
+            const commitArgs = ["-c", "i18n.commitEncoding=UTF-8", "commit"];
+            if (input.amend) commitArgs.push("--amend");
+            commitArgs.push("-F", "-");
+            yield* executeGitWithStableDiagnostics(
+              "GitVcsDriver.sourceControlCommit.commit",
+              cwd,
+              commitArgs,
+              { stdin: input.message, timeoutMs: null },
+            );
+            const head = yield* executeGit("GitVcsDriver.sourceControlCommit.head", cwd, [
+              "rev-parse",
+              "HEAD",
+            ]);
+            return head.stdout.trim();
+          }),
+        ),
+      );
+
+      let pushed = false;
+      if (input.push) {
+        const pushResult = yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, null));
+        pushed = pushResult.status === "pushed";
+      }
+
+      return { commitSha, pushed } satisfies VcsCommitResult;
+    });
+
   // Forwarders retain the underlying Git operation spans.
   return GitVcsDriver.GitVcsDriver.of({
     execute,
@@ -12577,5 +13948,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     listLocalBranchNames,
     listWorktreePaths,
     findWorktreePath,
+    getSourceControlState,
+    getCommitGraph,
+    getCommitFiles,
+    getFileDiff,
+    stageFiles,
+    unstageFiles,
+    discardFiles,
+    fetch: fetchSourceControl,
+    sourceControlCommit,
   });
 });

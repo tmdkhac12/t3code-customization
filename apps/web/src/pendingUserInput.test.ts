@@ -85,6 +85,18 @@ describe("projectPendingUserInputAnswer", () => {
     expect(projectPendingUserInputAnswer(options, [record])).toBe(options);
     expect(projectPendingUserInputAnswer("  Edited answer\n", [record])).toBe("  Edited answer\n");
   });
+
+  it("projects context references inside a multi-select custom Other entry", () => {
+    const ref = formatInlineContextReference({
+      kind: record.kind,
+      contextId: record.contextId,
+      label: record.label,
+    });
+    const projected = projectPendingUserInputAnswer(["Lint", `Also follow ${ref}`], [record]);
+    expect(Array.isArray(projected)).toBe(true);
+    expect((projected as ReadonlyArray<string>)[0]).toBe("Lint");
+    expect((projected as ReadonlyArray<string>)[1]).toContain("Reference work");
+  });
 });
 
 const singleSelectQuestion = {
@@ -170,6 +182,39 @@ describe("pending user input question progress", () => {
         1,
       ),
     ).toMatchObject({ canAdvance: true, isComplete: true });
+  });
+
+  it("resolves combined multi-select options and custom Other text", () => {
+    const multiQuestion = {
+      id: "checks",
+      header: "Checks",
+      question: "Which checks should run?",
+      options: [
+        { label: "Lint", description: "Run linter" },
+        { label: "Tests", description: "Run unit tests" },
+      ],
+      multiSelect: true,
+    } as const;
+
+    expect(
+      derivePendingUserInputProgress(
+        [multiQuestion],
+        {
+          checks: {
+            selectedOptionValues: ["Lint"],
+            customAnswer: "Typecheck",
+          },
+        },
+        0,
+      ),
+    ).toMatchObject({
+      selectedOptionValues: ["Lint"],
+      customAnswer: "Typecheck",
+      resolvedAnswer: ["Lint", "Typecheck"],
+      usingCustomAnswer: true,
+      canAdvance: true,
+      isComplete: true,
+    });
   });
 });
 

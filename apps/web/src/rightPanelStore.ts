@@ -22,6 +22,7 @@ import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
   "diff",
+  "source-control",
   "files",
   "file",
   "preview",
@@ -61,6 +62,7 @@ export type RightPanelSurface =
       splitDirection?: "horizontal" | "vertical";
     }
   | { id: "diff"; kind: "diff" }
+  | { id: "source-control"; kind: "source-control" }
   | {
       id: "files";
       kind: "files";
@@ -144,7 +146,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -356,6 +358,8 @@ const singletonSurface = (
   switch (kind) {
     case "diff":
       return { id: "diff", kind };
+    case "source-control":
+      return { id: "source-control", kind };
     case "files":
       return { id: "files", kind };
     case "pull-requests":
@@ -926,6 +930,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
                       ];
+                    }
+                    if (surface.kind === "source-control") {
+                      return [singletonSurface("source-control")];
                     }
                     if (surface.kind !== "terminal") return [surface];
                     if (

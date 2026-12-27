@@ -189,6 +189,21 @@ import {
   VcsStatusSubscriptionInput,
   VcsRefreshStatusResponse,
   VcsStatusStreamEvent,
+  VcsGetSourceControlStateInput,
+  VcsGetSourceControlStateResult,
+  VcsGetCommitGraphInput,
+  VcsGetCommitGraphResult,
+  VcsGetCommitFilesInput,
+  VcsGetCommitFilesResult,
+  VcsGetFileDiffInput,
+  VcsGetFileDiffResult,
+  VcsMutationOkResult,
+  VcsStageFilesInput,
+  VcsUnstageFilesInput,
+  VcsDiscardFilesInput,
+  VcsFetchInput,
+  VcsCommitInput,
+  VcsCommitResult,
 } from "./git.ts";
 import {
   ReviewBranchCommitsInput,
@@ -610,6 +625,15 @@ export const WS_METHODS = {
   vcsCreateRef: "vcs.createRef",
   vcsSwitchRef: "vcs.switchRef",
   vcsInit: "vcs.init",
+  vcsGetSourceControlState: "vcs.getSourceControlState",
+  vcsGetCommitGraph: "vcs.getCommitGraph",
+  vcsGetCommitFiles: "vcs.getCommitFiles",
+  vcsGetFileDiff: "vcs.getFileDiff",
+  vcsStageFiles: "vcs.stageFiles",
+  vcsUnstageFiles: "vcs.unstageFiles",
+  vcsDiscardFiles: "vcs.discardFiles",
+  vcsFetch: "vcs.fetch",
+  vcsCommit: "vcs.commit",
 
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
@@ -2188,6 +2212,60 @@ const WsVcsInitRpc = Rpc.make(WS_METHODS.vcsInit, {
   error: Schema.Union([VcsError, EnvironmentAuthorizationError]),
 });
 
+const WsVcsGetSourceControlStateRpc = Rpc.make(WS_METHODS.vcsGetSourceControlState, {
+  payload: VcsGetSourceControlStateInput,
+  success: VcsGetSourceControlStateResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsGetCommitGraphRpc = Rpc.make(WS_METHODS.vcsGetCommitGraph, {
+  payload: VcsGetCommitGraphInput,
+  success: VcsGetCommitGraphResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsGetCommitFilesRpc = Rpc.make(WS_METHODS.vcsGetCommitFiles, {
+  payload: VcsGetCommitFilesInput,
+  success: VcsGetCommitFilesResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsGetFileDiffRpc = Rpc.make(WS_METHODS.vcsGetFileDiff, {
+  payload: VcsGetFileDiffInput,
+  success: VcsGetFileDiffResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsStageFilesRpc = Rpc.make(WS_METHODS.vcsStageFiles, {
+  payload: VcsStageFilesInput,
+  success: VcsMutationOkResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsUnstageFilesRpc = Rpc.make(WS_METHODS.vcsUnstageFiles, {
+  payload: VcsUnstageFilesInput,
+  success: VcsMutationOkResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsDiscardFilesRpc = Rpc.make(WS_METHODS.vcsDiscardFiles, {
+  payload: VcsDiscardFilesInput,
+  success: VcsMutationOkResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsFetchRpc = Rpc.make(WS_METHODS.vcsFetch, {
+  payload: VcsFetchInput,
+  success: VcsMutationOkResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsCommitRpc = Rpc.make(WS_METHODS.vcsCommit, {
+  payload: VcsCommitInput,
+  success: VcsCommitResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsReviewGetBranchCommitsRpc = Rpc.make(WS_METHODS.reviewGetBranchCommits, {
   payload: ReviewBranchCommitsInput,
   success: ReviewBranchCommitsResult,
@@ -3027,6 +3105,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsCreateRefRpc,
   WsVcsSwitchRefRpc,
   WsVcsInitRpc,
+  WsVcsGetSourceControlStateRpc,
+  WsVcsGetCommitGraphRpc,
+  WsVcsGetCommitFilesRpc,
+  WsVcsGetFileDiffRpc,
+  WsVcsStageFilesRpc,
+  WsVcsUnstageFilesRpc,
+  WsVcsDiscardFilesRpc,
+  WsVcsFetchRpc,
+  WsVcsCommitRpc,
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,

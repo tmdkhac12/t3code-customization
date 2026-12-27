@@ -60,8 +60,19 @@ export function answerContextRecords(
 export function projectPendingUserInputAnswer(
   answer: unknown,
   records: ReadonlyArray<AnswerContextRecord>,
-) {
-  if (typeof answer !== "string" || records.length === 0) return answer;
+): unknown {
+  if (records.length === 0) return answer;
+  if (Array.isArray(answer)) {
+    let changed = false;
+    const projected = answer.map((entry) => {
+      if (typeof entry !== "string") return entry;
+      const next = projectPendingUserInputAnswer(entry, records);
+      if (next !== entry) changed = true;
+      return next;
+    });
+    return changed ? projected : answer;
+  }
+  if (typeof answer !== "string") return answer;
   const recordsById = new Map(records.map((record) => [record.contextId, record]));
   return replaceComposerContextReferences(answer, (reference) => {
     const record = recordsById.get(reference.contextId);

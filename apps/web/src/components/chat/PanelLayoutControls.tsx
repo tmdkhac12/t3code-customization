@@ -1,4 +1,5 @@
 import {
+  GitGraphIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -18,6 +19,7 @@ import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
+import { preloadSourceControlPanel } from "./rightPanelSurfacePreload";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
@@ -25,10 +27,15 @@ const THREAD_PANEL_HEADER_INSET_PX = 12;
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
+  showSourceControlControl?: boolean;
   showRightPanelControl?: boolean;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
+  sourceControlAvailable?: boolean;
+  sourceControlOpen?: boolean;
+  sourceControlHasChanges?: boolean;
+  sourceControlShortcutLabel?: string | null;
   threadPanelOpen: boolean;
   threadPanelPresentation: ThreadPanelPresentation;
   threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
@@ -38,6 +45,7 @@ export interface PanelLayoutControlsProps {
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
   onToggleTerminal: () => void;
+  onToggleSourceControl?: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
 }
@@ -45,10 +53,15 @@ export interface PanelLayoutControlsProps {
 export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
+  showSourceControlControl = false,
   showRightPanelControl = true,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
+  sourceControlAvailable = false,
+  sourceControlOpen = false,
+  sourceControlHasChanges = false,
+  sourceControlShortcutLabel = null,
   threadPanelOpen,
   threadPanelPresentation,
   threadPanelPopoverHandle,
@@ -58,6 +71,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
   onToggleTerminal,
+  onToggleSourceControl,
   onToggleThreadPanel,
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
@@ -124,6 +138,40 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             disabled={!terminalAvailable}
           >
             <PanelBottomIcon className="size-4" />
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
+      {showSourceControlControl && onToggleSourceControl ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={
+            sourceControlAvailable
+              ? sourceControlShortcutLabel
+                ? gt`Toggle Source Control (${{ shortcut: sourceControlShortcutLabel }})`
+                : gt`Toggle Source Control`
+              : gt`Source Control is unavailable`
+          }
+          side="bottom"
+        >
+          <Toggle
+            className="relative shrink-0 [-webkit-app-region:no-drag]"
+            pressed={sourceControlOpen}
+            onPointerEnter={sourceControlAvailable ? preloadSourceControlPanel : undefined}
+            onFocus={sourceControlAvailable ? preloadSourceControlPanel : undefined}
+            onPressedChange={onToggleSourceControl}
+            aria-label={gt`Toggle Source Control`}
+            data-source-control-toggle
+            variant="ghost"
+            size="sm"
+            disabled={!sourceControlAvailable}
+          >
+            <GitGraphIcon className="size-4" />
+            {sourceControlHasChanges ? (
+              <span
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-primary"
+                aria-hidden
+              />
+            ) : null}
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -218,7 +266,12 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
+      <PanelLayoutControls
+        {...props}
+        showTerminalControl={false}
+        showSourceControlControl={false}
+        showRightPanelControl={false}
+      />
     </div>
   );
 }

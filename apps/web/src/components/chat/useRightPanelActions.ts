@@ -15,7 +15,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useEffect } from "react";
+import { useEffect, useEffectEvent } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -37,7 +37,11 @@ import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateS
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { eventDocument, isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { isContextMenuOpen } from "../../contextMenuFallback";
+import { isToggleSourceControlShortcut } from "../../shortcuts/rightPanelShortcuts";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { subscribePreviewAction } from "../preview/previewActionBus";
 import { dockFloatingPreviewInPanel, panelBrowserTabId } from "../preview/agentOpenedPreviews";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
@@ -57,11 +61,15 @@ interface RightPanelActionsInput {
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
   readonly embedded: boolean;
+  /** Whether window-level shortcuts are active for this chat (active thread, not in background). */
+  readonly shortcutsEnabled: boolean;
   /** The thread has a diff to show: a Git folder, or turns that changed tracked repositories. */
   readonly diffAvailable: boolean;
+  readonly sourceControlAvailable: boolean;
   readonly browserAvailable: boolean;
   readonly canOperatePreview: boolean;
   readonly diffOpen: boolean;
+  readonly sourceControlOpen: boolean;
   readonly previewPanelOpen: boolean;
   readonly rightPanelOpen: boolean;
   readonly canMaximizeRightPanel: boolean;
@@ -73,6 +81,9 @@ interface RightPanelActionsInput {
   readonly activeProjectCwd: string | null;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
+
+// The narrow right panel renders as a sheet-popup, so it must not block closing itself.
+const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 
 export function needsDeviceSetup(
   loadedState: Pick<DeviceServiceState, "onboardingCompleted" | "hostStatus"> | null,
@@ -98,10 +109,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     threadPanelPresentation,
     isServerThread,
     embedded,
+    shortcutsEnabled,
     diffAvailable,
+    sourceControlAvailable,
     browserAvailable,
     canOperatePreview,
     diffOpen,
+    sourceControlOpen,
     previewPanelOpen,
     rightPanelOpen,
     canMaximizeRightPanel,
@@ -167,6 +181,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onDiffPanelOpen?.();
   };
   const addDiffSurfaceStable = useStableCallback(addDiffSurface);
+  const addSourceControlSurface = () => {
+    if (!activeThreadRef || !sourceControlAvailable) return;
+    useRightPanelStore.getState().open(activeThreadRef, "source-control");
+  };
+  const addSourceControlSurfaceStable = useStableCallback(addSourceControlSurface);
+  const onToggleSourceControl = () => {
+    if (!activeThreadRef) return false;
+    if (!sourceControlAvailable && !sourceControlOpen) return false;
+    const { open, close } = useRightPanelStore.getState();
+    if (sourceControlOpen) return close(activeThreadRef);
+    open(activeThreadRef, "source-control");
+    return true;
+  };
+  const onToggleSourceControlStable = useStableCallback(onToggleSourceControl);
   const openChangesFromThreadPanel = () => {
     addDiffSurface();
   };
@@ -357,6 +385,29 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     [embedded, togglePreviewPanelStable, view],
   );
 
+  const handleSourceControlShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!shortcutsEnabled) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat)
+      return;
+    if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
+      return;
+    }
+    if (isCommandPaletteOpen(view) || isContextMenuOpen()) return;
+    if (!isToggleSourceControlShortcut(event)) return;
+    if (eventDocument(event).querySelector(OPEN_LAYER)) return;
+    if (onToggleSourceControl() === false) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the Mod+Alt+G Source Control toggle shortcut
+  useEffect(() => {
+    if (embedded || !shortcutsEnabled) return;
+    const listener = (event: KeyboardEvent) => handleSourceControlShortcut(event);
+    view.addEventListener("keydown", listener, true);
+    return () => view.removeEventListener("keydown", listener, true);
+  }, [embedded, shortcutsEnabled, view]);
+
   const shortcuts = {
     "rightPanel.toggle": () => toggleRightPanel(),
     "rightPanel.toggleMaximized": ({ event }) => {
@@ -371,6 +422,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
+    addSourceControlSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
@@ -384,6 +436,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     moveRightPanelSurfacesStable,
     onOpenToolDiffStable,
     onToggleDiffStable,
+    onToggleSourceControlStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,

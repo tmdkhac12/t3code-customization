@@ -38,6 +38,7 @@ import {
   FileDiffIcon,
   GitBranchPlusIcon,
   GitCommitIcon,
+  GitGraphIcon,
   InfoIcon,
   LockIcon,
   GlobeIcon,
@@ -162,6 +163,7 @@ interface GitActionsViewProps {
   showActions?: boolean;
   showChanges?: boolean;
   onOpenChanges?: () => void;
+  onOpenSourceControl?: () => void;
   workspaceMutationId?: string | null;
 }
 
@@ -1031,6 +1033,7 @@ function CheckoutGitActionsControl({
   showActions = true,
   showChanges = true,
   onOpenChanges,
+  onOpenSourceControl,
   workspaceMutationId = null,
 }: GitActionsControlProps) {
   const gt = useGT();
@@ -1579,6 +1582,7 @@ function CheckoutGitActionsControl({
     canWriteSourceControl,
     canPublishRepository,
     hasNotice: isDetachedHead || isCleanAndBehind || Boolean(gitStatusError),
+    hasOpenSourceControl: Boolean(onOpenSourceControl),
   });
 
   // A disabled menu cannot refresh on open, and terminal edits or commits publish no status.
@@ -1657,6 +1661,14 @@ function CheckoutGitActionsControl({
           <CloudUploadIcon />
           <MenuItemLabel>
             <T>Publish repository...</T>
+          </MenuItemLabel>
+        </MenuItem>
+      ) : null}
+      {onOpenSourceControl ? (
+        <MenuItem onClick={onOpenSourceControl}>
+          <GitGraphIcon />
+          <MenuItemLabel>
+            <T>Open Source Control</T>
           </MenuItemLabel>
         </MenuItem>
       ) : null}

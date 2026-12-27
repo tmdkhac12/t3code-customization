@@ -40,6 +40,7 @@ interface PendingActionState {
   canAdvance: boolean;
   isResponding: boolean;
   isComplete: boolean;
+  hideControls?: boolean;
 }
 
 interface ComposerPrimaryActionsProps {
@@ -380,6 +381,16 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   if (pendingAction) {
+    if (pendingAction.hideControls) {
+      return (
+        <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
+          {children}
+          {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
+            ? renderStopGenerationButton(true)
+            : null}
+        </div>
+      );
+    }
     return (
       <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
         {pendingAction.questionIndex > 0 ? (

@@ -207,6 +207,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
     canAdvance: boolean;
     isResponding: boolean;
     isComplete: boolean;
+    hideControls?: boolean;
   } | null;
   isRunning: boolean;
   canInterrupt: boolean;

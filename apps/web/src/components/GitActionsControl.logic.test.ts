@@ -3,6 +3,7 @@ import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildMenuItems,
+  hasUsableGitMenuContent,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
   resolveLiveThreadBranchUpdate,
@@ -245,6 +246,39 @@ describe("resolveChangesTotals", () => {
         }),
       ),
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
+    );
+  });
+});
+
+describe("hasUsableGitMenuContent", () => {
+  it("stays true when Open Source Control is available in clean repos or read-only sessions", () => {
+    const cleanItems = buildMenuItems(status(), false);
+    assert.isFalse(
+      hasUsableGitMenuContent({
+        menuItems: cleanItems,
+        canWriteSourceControl: true,
+        canPublishRepository: false,
+        hasNotice: false,
+        hasOpenSourceControl: false,
+      }),
+    );
+    assert.isTrue(
+      hasUsableGitMenuContent({
+        menuItems: cleanItems,
+        canWriteSourceControl: true,
+        canPublishRepository: false,
+        hasNotice: false,
+        hasOpenSourceControl: true,
+      }),
+    );
+    assert.isTrue(
+      hasUsableGitMenuContent({
+        menuItems: buildMenuItems(status({ hasWorkingTreeChanges: true }), false),
+        canWriteSourceControl: false,
+        canPublishRepository: false,
+        hasNotice: false,
+        hasOpenSourceControl: true,
+      }),
     );
   });
 });

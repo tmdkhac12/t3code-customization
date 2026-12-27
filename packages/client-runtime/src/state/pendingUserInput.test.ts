@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildPendingUserInputAnswers,
+  clearPendingUserInputSelectedOptions,
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
   setPendingUserInputCustomAnswer,
@@ -158,5 +159,129 @@ describe("buildPendingUserInputAnswers", () => {
         scope,
       }),
     ).toBeNull();
+  });
+
+  it("supports combining suggested options with an Other custom answer in multi-select", () => {
+    const extrasQuestion = {
+      id: "extras",
+      header: "Extras",
+      question: "Which extras do you want?",
+      options: [{ label: "Lint" }, { label: "Tests" }, { label: "CI" }],
+      multiSelect: true,
+    } as const;
+
+    const withLint = togglePendingUserInputOptionSelection(extrasQuestion, undefined, "Lint");
+    const withLintAndOther = setPendingUserInputCustomAnswer(
+      extrasQuestion,
+      withLint,
+      "Add release notes",
+    );
+    expect(withLintAndOther).toEqual({
+      customAnswer: "Add release notes",
+      selectedOptionValues: ["Lint"],
+    });
+    expect(isPendingUserInputOptionSelected(extrasQuestion, withLintAndOther, "Lint")).toBe(true);
+    expect(resolvePendingUserInputAnswer(extrasQuestion, withLintAndOther)).toEqual([
+      "Lint",
+      "Add release notes",
+    ]);
+
+    const withTestsToo = togglePendingUserInputOptionSelection(
+      extrasQuestion,
+      withLintAndOther,
+      "Tests",
+    );
+    expect(withTestsToo).toEqual({
+      customAnswer: "Add release notes",
+      selectedOptionValues: ["Lint", "Tests"],
+    });
+    expect(resolvePendingUserInputAnswer(extrasQuestion, withTestsToo)).toEqual([
+      "Lint",
+      "Tests",
+      "Add release notes",
+    ]);
+
+    // Clearing Other keeps the checked suggested options intact.
+    const withoutOther = setPendingUserInputCustomAnswer(extrasQuestion, withTestsToo, "");
+    expect(withoutOther).toEqual({
+      customAnswer: "",
+      selectedOptionValues: ["Lint", "Tests"],
+    });
+    expect(resolvePendingUserInputAnswer(extrasQuestion, withoutOther)).toEqual(["Lint", "Tests"]);
+
+    // Only Other typed (no suggested options checked) resolves to the custom text.
+    const onlyOther = setPendingUserInputCustomAnswer(
+      extrasQuestion,
+      undefined,
+      "Custom workflow only",
+    );
+    expect(resolvePendingUserInputAnswer(extrasQuestion, onlyOther)).toBe("Custom workflow only");
+  });
+
+  it("enforces required minSelections even when multi-select includes an Other custom answer", () => {
+    const strictMulti = {
+      id: "strict",
+      header: "Strict",
+      question: "Pick at least two",
+      options: [{ label: "A" }, { label: "B" }, { label: "C" }],
+      multiSelect: true,
+      required: true,
+      minSelections: 2,
+    } as const;
+
+    expect(
+      resolvePendingUserInputAnswer(strictMulti, {
+        selectedOptionValues: ["A"],
+        customAnswer: "Extra detail",
+      }),
+    ).toBeNull();
+    expect(
+      resolvePendingUserInputAnswer(strictMulti, {
+        selectedOptionValues: ["A", "B"],
+        customAnswer: "Extra detail",
+      }),
+    ).toEqual(["A", "B", "Extra detail"]);
+    expect(resolvePendingUserInputAnswer(strictMulti, { customAnswer: "Only custom" })).toBeNull();
+  });
+});
+
+describe("clearPendingUserInputSelectedOptions", () => {
+  it("clears selected options while keeping custom text for single-select Other", () => {
+    const picked = togglePendingUserInputOptionSelection(
+      singleSelectQuestion,
+      undefined,
+      "Orchestration-first",
+    );
+    const cleared = clearPendingUserInputSelectedOptions(singleSelectQuestion, picked);
+    expect(cleared).toEqual({ customAnswer: "" });
+    expect(
+      isPendingUserInputOptionSelected(singleSelectQuestion, cleared, "Orchestration-first"),
+    ).toBe(false);
+    expect(resolvePendingUserInputAnswer(singleSelectQuestion, cleared)).toBeNull();
+
+    const typed = setPendingUserInputCustomAnswer(singleSelectQuestion, cleared, "My own plan");
+    expect(resolvePendingUserInputAnswer(singleSelectQuestion, typed)).toBe("My own plan");
+  });
+
+  it("preserves initialAnswer when draft has no explicit customAnswer yet", () => {
+    const seededQuestion = {
+      ...singleSelectQuestion,
+      initialAnswer: "Suggested draft",
+    } as const;
+    expect(clearPendingUserInputSelectedOptions(seededQuestion, undefined)).toEqual({
+      customAnswer: "Suggested draft",
+    });
+    expect(
+      clearPendingUserInputSelectedOptions(seededQuestion, {
+        selectedOptionValues: ["Node.js"],
+      }),
+    ).toEqual({
+      customAnswer: "Suggested draft",
+    });
+  });
+
+  it("leaves choice-only questions untouched", () => {
+    const picked = togglePendingUserInputOptionSelection(nativeChoiceQuestion, undefined, "second");
+    expect(clearPendingUserInputSelectedOptions(nativeChoiceQuestion, picked)).toBe(picked);
   });
 });

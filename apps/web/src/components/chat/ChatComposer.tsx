@@ -851,12 +851,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingResolvedAnswers,
     activePendingDraftAnswers,
     activePendingQuestionIndex,
+    onSelectPendingUserInputQuestionIndex,
+    onSelectPendingUserInputOtherOption,
   } = usePendingUserInputDraft({
     environmentId,
     activeThreadId,
     activePendingUserInput: incomingPendingUserInputs[0] ?? null,
     supportsQuestionAttachments,
   });
+  const onChangePendingUserInputCustomAnswerInline = useStableCallback(
+    (questionId: string, value: string) => {
+      onChangeActivePendingUserInputCustomAnswer(
+        questionId,
+        value,
+        value.length,
+        value.length,
+        false,
+      );
+    },
+  );
+  const [collapsedPendingQuestionKey, setCollapsedPendingQuestionKey] = useState<string | null>(
+    null,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
@@ -1653,13 +1669,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
   const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const currentPendingQuestionKey =
+    activePendingUserInput && activePendingProgress?.activeQuestion
+      ? `${activePendingUserInput.requestId}:${activePendingProgress.activeQuestion.id}`
+      : null;
+  const isPendingQuestionCollapsed =
+    currentPendingQuestionKey !== null && collapsedPendingQuestionKey === currentPendingQuestionKey;
+  const pendingCardOwnsFooterActions =
+    showComposerTopDrawer && activePendingProgress !== null && !isPendingQuestionCollapsed;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
     (!activePendingProgress ||
       (supportsQuestionAttachments &&
         activePendingProgress.activeQuestion?.allowCustomAnswer !== false));
-  const composerFooterHasWideActions = activePendingProgress !== null;
+  const composerFooterHasWideActions =
+    activePendingProgress !== null && !pendingCardOwnsFooterActions;
+  const onPendingQuestionCollapsedChange = useStableCallback((collapsed: boolean) => {
+    setCollapsedPendingQuestionKey(collapsed ? currentPendingQuestionKey : null);
+  });
 
   const editPromptFromTraits = (edit: (prompt: string) => string) => {
     const currentPrompt = getComposerDraft(composerDraftTarget)?.prompt ?? "";
@@ -1717,7 +1745,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? gt`Open composer to compact and send`
         : gt`Send message`;
   const showMobilePendingAnswerActions =
-    isMobileViewport && !isComposerCollapsedMobile && activePendingProgress !== null;
+    isMobileViewport &&
+    !isComposerCollapsedMobile &&
+    activePendingProgress !== null &&
+    !pendingCardOwnsFooterActions;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -2498,6 +2529,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !(activePendingProgress.isLastQuestion && otherQuestionVoiceActive),
         isResponding: activePendingIsResponding,
         isComplete: Boolean(activePendingResolvedAnswers),
+        hideControls: pendingCardOwnsFooterActions,
       }
     : null;
   const citationVoiceDraft = createComposerCitationVoiceDraft({
@@ -2543,6 +2575,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const pendingSubmitDisabled =
+    !canOperateThread ||
+    primaryActionEnvironmentUnavailable ||
+    primaryActionSendDisabledReason !== null ||
+    Boolean(questionPreparations[attachmentTargetKey] ?? 0) ||
+    Boolean(activePendingProgress?.isLastQuestion && otherQuestionVoiceActive);
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
@@ -5145,6 +5183,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       cwd={gitCwd ?? undefined}
                       threadRef={routeThreadRef}
                       disabled={!canOperateThread}
+                      submitDisabled={pendingSubmitDisabled}
+                      collapsed={isPendingQuestionCollapsed}
+                      onCollapsedChange={onPendingQuestionCollapsedChange}
                       respondingRequestIds={
                         activePendingIsResponding && activePendingUserInput
                           ? [...respondingRequestIds, activePendingUserInput.requestId]
@@ -5153,6 +5194,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       answers={activePendingDraftAnswers}
                       questionIndex={activePendingQuestionIndex}
                       onToggleOption={onSelectActivePendingUserInputOption}
+                      onChangeCustomAnswer={onChangePendingUserInputCustomAnswerInline}
+                      onSelectOtherOption={onSelectPendingUserInputOtherOption}
+                      onPrevious={onPreviousActivePendingUserInputQuestion}
+                      onSelectQuestionIndex={onSelectPendingUserInputQuestionIndex}
                       onAdvance={onAdvanceActivePendingUserInput}
                       onDismiss={onDismissActivePendingUserInput}
                     />

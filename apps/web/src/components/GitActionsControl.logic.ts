@@ -301,10 +301,12 @@ export function hasUsableGitMenuContent(input: {
   readonly canWriteSourceControl: boolean;
   readonly canPublishRepository: boolean;
   readonly hasNotice: boolean;
+  readonly hasOpenSourceControl?: boolean;
 }): boolean {
   return (
     input.canPublishRepository ||
     input.hasNotice ||
+    input.hasOpenSourceControl === true ||
     (input.canWriteSourceControl && input.menuItems.some((item) => !item.disabled))
   );
 }

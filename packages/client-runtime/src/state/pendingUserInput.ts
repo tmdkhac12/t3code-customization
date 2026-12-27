@@ -75,25 +75,39 @@ export function resolvePendingUserInputAnswer(
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
+  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  const hasNonEmptyCustomAnswer = customAnswer !== null && customAnswer.length > 0;
+  const fallback =
+    customAnswer ??
+    (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
+
+  if (question.multiSelect) {
+    if (selectedOptionValues.length > 0) {
+      if (hasNonEmptyCustomAnswer) {
+        if (selectionsRequired && selectedOptionValues.length < (question.minSelections ?? 1)) {
+          return null;
+        }
+        return [...selectedOptionValues, customAnswer];
+      }
+      return selectedOptionValues.length >= (question.minSelections ?? 1)
+        ? selectedOptionValues
+        : null;
+    }
+    if (hasNonEmptyCustomAnswer && !selectionsRequired) {
+      return customAnswer;
+    }
+    if (question.required === false && question.options.length === 0) {
+      return "";
+    }
+    // Checking nothing answers "none of these" unless the provider requires a choice.
+    return selectionsRequired ? null : (fallback ?? (question.required ? null : []));
+  }
+
+  if (hasNonEmptyCustomAnswer) {
     return customAnswer;
   }
   if (question.required === false && question.options.length === 0) {
     return "";
-  }
-
-  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
-  const fallback =
-    customAnswer ??
-    (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
-  if (question.multiSelect) {
-    // Checking nothing answers "none of these" unless the provider requires a choice.
-    if (selectedOptionValues.length === 0) {
-      return selectionsRequired ? null : (fallback ?? (question.required ? null : []));
-    }
-    return selectedOptionValues.length >= (question.minSelections ?? 1)
-      ? selectedOptionValues
-      : null;
   }
   return selectedOptionValues[0] ?? fallback;
 }
@@ -107,6 +121,17 @@ export function setPendingUserInputCustomAnswer(
     return draft ?? {};
   }
 
+  if (question.multiSelect) {
+    const selectedOptionValues = normalizeSelectedOptionValues(
+      question,
+      draft?.selectedOptionValues,
+    );
+    return {
+      customAnswer,
+      ...(selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
+    };
+  }
+
   const selectedOptionValues =
     question.initialAnswer !== undefined || customAnswer.trim().length > 0
       ? undefined
@@ -117,12 +142,30 @@ export function setPendingUserInputCustomAnswer(
   };
 }
 
+/** Clears selected suggested options while preserving any custom answer text. */
+export function clearPendingUserInputSelectedOptions(
+  question: PendingUserInputQuestion,
+  draft: PendingUserInputDraftAnswer | undefined,
+): PendingUserInputDraftAnswer {
+  if (question.allowCustomAnswer === false) {
+    return draft ?? {};
+  }
+
+  return {
+    customAnswer: draft?.customAnswer ?? question.initialAnswer ?? "",
+  };
+}
+
 export function isPendingUserInputOptionSelected(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    !question.multiSelect &&
+    question.allowCustomAnswer !== false &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -154,9 +197,10 @@ export function togglePendingUserInputOptionSelection(
     const nextSelectedOptionValues = selectedOptionValues.includes(resolvedOptionValue)
       ? selectedOptionValues.filter((value) => value !== resolvedOptionValue)
       : [...selectedOptionValues, resolvedOptionValue];
+    const customAnswer = question.allowCustomAnswer === false ? "" : (draft?.customAnswer ?? "");
 
     return {
-      customAnswer: "",
+      customAnswer,
       ...(nextSelectedOptionValues.length > 0
         ? { selectedOptionValues: nextSelectedOptionValues }
         : {}),

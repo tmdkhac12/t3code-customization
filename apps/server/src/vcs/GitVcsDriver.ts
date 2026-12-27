@@ -34,6 +34,21 @@ import {
   type VcsRemoveWorktreeInput,
   type VcsStatusInput,
   type VcsStatusResult,
+  type VcsGetSourceControlStateInput,
+  type VcsGetSourceControlStateResult,
+  type VcsGetCommitGraphInput,
+  type VcsGetCommitGraphResult,
+  type VcsGetCommitFilesInput,
+  type VcsGetCommitFilesResult,
+  type VcsGetFileDiffInput,
+  type VcsGetFileDiffResult,
+  type VcsMutationOkResult,
+  type VcsStageFilesInput,
+  type VcsUnstageFilesInput,
+  type VcsDiscardFilesInput,
+  type VcsFetchInput,
+  type VcsCommitInput,
+  type VcsCommitResult,
 } from "@t3tools/contracts/git";
 import type {
   ReviewBranchCommitsInput,
@@ -73,6 +88,7 @@ import { releaseIndexLock } from "./gitIndexLock.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
+import type { WithLocalChanges } from "../workspace/workspaceLease.ts";
 
 export interface ExecuteGitInput {
   readonly operation: string;
@@ -668,6 +684,32 @@ export class GitVcsDriver extends Context.Service<
     /** Drops cached refs after something outside this driver changed them, such as a clone into `cwd`. */
     readonly invalidateRefs: (cwd: string) => Effect.Effect<void>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    readonly getSourceControlState: (
+      input: VcsGetSourceControlStateInput,
+    ) => Effect.Effect<VcsGetSourceControlStateResult, GitCommandError>;
+    readonly getCommitGraph: (
+      input: VcsGetCommitGraphInput,
+    ) => Effect.Effect<VcsGetCommitGraphResult, GitCommandError>;
+    readonly getCommitFiles: (
+      input: VcsGetCommitFilesInput,
+    ) => Effect.Effect<VcsGetCommitFilesResult, GitCommandError>;
+    readonly getFileDiff: (
+      input: VcsGetFileDiffInput,
+    ) => Effect.Effect<VcsGetFileDiffResult, GitCommandError>;
+    readonly stageFiles: (
+      input: VcsStageFilesInput,
+    ) => Effect.Effect<VcsMutationOkResult, GitCommandError>;
+    readonly unstageFiles: (
+      input: VcsUnstageFilesInput,
+    ) => Effect.Effect<VcsMutationOkResult, GitCommandError>;
+    readonly discardFiles: (
+      input: VcsDiscardFilesInput,
+    ) => Effect.Effect<VcsMutationOkResult, GitCommandError>;
+    readonly fetch: (input: VcsFetchInput) => Effect.Effect<VcsMutationOkResult, GitCommandError>;
+    readonly sourceControlCommit: (
+      input: VcsCommitInput,
+      options?: { readonly withLocalChanges?: WithLocalChanges },
+    ) => Effect.Effect<VcsCommitResult, GitCommandError>;
   }
 >()("t3/vcs/GitVcsDriver") {}
 

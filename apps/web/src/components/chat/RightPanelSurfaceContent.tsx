@@ -38,6 +38,7 @@ import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKep
 import {
   IssueDetailPanel,
   loadPullRequestDetailPanel,
+  SourceControlPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
@@ -102,6 +103,7 @@ interface RightPanelSurfaceContentProps {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
+  readonly isGitRepo?: boolean | undefined;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -285,6 +287,18 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             composerDraftTarget={props.composerDraftTarget}
             workspaceMutationId={props.workspaceRevision}
             visible={visible}
+          />
+        </Suspense>
+      );
+    case "source-control":
+      return (
+        <Suspense fallback={null}>
+          <SourceControlPanel
+            key={`${props.environmentId}:${props.files.workspaceRoot ?? ""}`}
+            environmentId={props.environmentId}
+            cwd={props.files.workspaceRoot}
+            isGitRepoHint={props.isGitRepo}
+            workspaceMutationId={props.workspaceRevision}
           />
         </Suspense>
       );

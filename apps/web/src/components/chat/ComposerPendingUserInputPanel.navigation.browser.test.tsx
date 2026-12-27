@@ -234,6 +234,10 @@ function PanelProbe(props: ProbeProps) {
         answers={state.activePendingDraftAnswers}
         questionIndex={state.activePendingQuestionIndex}
         onToggleOption={state.onSelectActivePendingUserInputOption}
+        onChangeCustomAnswer={state.onChangeActivePendingUserInputCustomAnswer}
+        onSelectOtherOption={state.onSelectPendingUserInputOtherOption}
+        onPrevious={state.onPreviousActivePendingUserInputQuestion}
+        onSelectQuestionIndex={state.onSelectPendingUserInputQuestionIndex}
         onAdvance={state.onAdvanceActivePendingUserInput}
         onDismiss={() => {}}
       />
@@ -451,4 +455,70 @@ it("gives the image back to a custom answer restored with undo, which keeps its 
     images: [expect.objectContaining({ id: "shade", previewUrl: "blob:shade" })],
     threadContexts: [reference],
   });
+});
+
+it("keeps custom Other text alongside checked options in multi-select without displacing to the thread draft", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("multi-select-other-environment");
+  const baseProjection = questionProjection(threadRef.threadId, ["multi"]);
+  const multiProjection: OrchestrationV2ThreadProjection = {
+    ...baseProjection,
+    turnItems: baseProjection.turnItems.map((item) => ({
+      ...item,
+      questions: [
+        {
+          id: "question-0",
+          header: "Extras",
+          question: "Pick extras",
+          options: [
+            { label: "Lint", description: "Run lint" },
+            { label: "Tests", description: "Run tests" },
+          ],
+          multiSelect: true,
+        },
+      ],
+    })),
+  };
+  const threadDraft = { environmentId, threadId: multiProjection.thread.id };
+
+  await using _screen = await render(
+    <PendingRequestsProbe environmentId={environmentId} projection={multiProjection} />,
+  );
+
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Custom step"));
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Lint"));
+
+  const store = useComposerDraftStore.getState();
+  expect(store.getComposerDraft(threadDraft)?.prompt ?? "").toBe("");
+  expect(requests.activePendingDraftAnswers["question-0"]).toMatchObject({
+    customAnswer: "Custom step",
+    selectedOptionValues: ["Lint"],
+  });
+  expect(requests.activePendingResolvedAnswers).toEqual({
+    "question-0": ["Lint", "Custom step"],
+  });
+});
+
+it("cancels single-select auto-advance and clears the picked option when Other is selected", async () => {
+  await using screen = await render(
+    <PanelProbe
+      environmentId={EnvironmentId.make("select-other-cancels-advance")}
+      projection={questionProjection(threadRef.threadId)}
+    />,
+  );
+  using _timers = fakeTimers();
+  const option = screen.getByRole("button", { name: /Incremental/ });
+  option.element().focus();
+  await userEvent.keyboard("{Enter}");
+
+  // Clicking Other cancels the 200ms auto-advance, unchecks Incremental, and focuses the inline input.
+  await userEvent.keyboard("2");
+  await act(() => vi.advanceTimersByTime(250));
+
+  await expect.element(screen.getByText("Choose for question 1")).toBeVisible();
+  await expect.element(option).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .element(screen.getByRole("button", { name: /^Other$/ }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByRole("textbox", { name: "Other answer" })).toHaveFocus();
 });

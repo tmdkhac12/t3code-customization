@@ -321,6 +321,7 @@ export function resolveActiveReferenceCopyTarget(
           resolve,
         );
       }
+      case "source-control":
       case "pull-requests":
       case "subagents":
       case "device":

@@ -1155,4 +1155,42 @@ describe("rightPanelStore", () => {
       "file:src/next.ts",
     ]);
   });
+
+  it("opens source-control as a singleton surface, preserves it through persistence migration, and records close", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "diff");
+    store.open(refA, "source-control");
+    store.open(refA, "source-control");
+
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces).toEqual([
+      { id: "diff", kind: "diff" },
+      { id: "source-control", kind: "source-control" },
+    ]);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      id: "source-control",
+      kind: "source-control",
+    });
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: useRightPanelStore.getState().byThreadKey,
+    });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA).surfaces).toEqual([
+      { id: "diff", kind: "diff" },
+      { id: "source-control", kind: "source-control" },
+    ]);
+    expect(selectActiveRightPanel(migrated.byThreadKey, refA)).toBe("source-control");
+
+    await reloadRightPanelStore();
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe(
+      "source-control",
+    );
+
+    store.closeSurface(refA, "source-control");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
+    expect(useClosedViewStore.getState().entries[0]).toMatchObject({
+      kind: "panel-tab",
+      surface: { id: "source-control", kind: "source-control" },
+    });
+  });
 });

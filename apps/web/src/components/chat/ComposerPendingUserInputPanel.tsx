@@ -160,7 +160,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const responseDisabled = disabled || isResponding || !canRespond;
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
-  const otherInputRef = useRef<HTMLInputElement>(null);
+  const otherInputRef = useRef<HTMLTextAreaElement>(null);
   const questionTextId = useId();
   const advance = useStableCallback(onAdvance);
   const [optimisticSingleSelect, setOptimisticSingleSelect] = useState<{
@@ -225,6 +225,16 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     window.clearTimeout(autoAdvanceTimerRef.current);
     autoAdvanceTimerRef.current = null;
   }, [progress.customAnswer]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resizes the custom answer textarea height to fit its content as text changes
+  useEffect(() => {
+    const textarea = otherInputRef.current;
+    if (!textarea || isCollapsed || activeQuestion?.id === undefined) return;
+    textarea.style.height = "auto";
+    if (progress.customAnswer.length > 0) {
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 144)}px`;
+    }
+  }, [activeQuestion?.id, isCollapsed, progress.customAnswer]);
 
   // The panel's own window: a thread pop-out has its own keys and focus.
   const ownerDocument = useOwnerWindow().document;
@@ -364,10 +374,15 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     responseDisabled ||
     submitDisabled ||
     (progress.isLastQuestion ? !progress.isComplete : !progress.canAdvance);
-  const handleInlineInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+  const handleInlineInputKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
+    ) {
       event.preventDefault();
-      if (!event.shiftKey && !primaryActionDisabled) {
+      if (!primaryActionDisabled) {
         clearAutoAdvanceTimer();
         onAdvance();
       }
@@ -589,38 +604,45 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                     data-pending-user-input-other-row
                     className={cn(
                       questionTextAlign,
-                      "group flex w-full items-center gap-2.5 rounded-md bg-transparent py-1.5 ps-2 transition-colors duration-150 sm:ps-1.5",
+                      "group flex w-full flex-col gap-1.5 rounded-md bg-transparent py-1.5 ps-2 transition-colors duration-150 sm:ps-1.5",
                       isOtherActive ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
                       responseDisabled && "opacity-50 cursor-not-allowed",
                     )}
                   >
-                    <button
-                      type="button"
-                      aria-pressed={isOtherActive}
-                      disabled={responseDisabled}
-                      onClick={() => {
-                        handleOtherRowToggle(activeQuestion.id);
-                      }}
-                      className={cn(
-                        "flex h-5 shrink-0 items-center gap-2.5 rounded-sm bg-transparent outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
-                        responseDisabled ? "cursor-not-allowed" : "cursor-pointer",
-                      )}
-                    >
-                      <span className="pointer-events-none flex h-5 shrink-0 items-center">
-                        {activeQuestion.multiSelect ? (
-                          <CheckboxMark checked={isOtherActive} />
-                        ) : (
-                          <OptionRadio checked={isOtherActive} />
+                    <div className="flex w-full items-center gap-2.5">
+                      <button
+                        type="button"
+                        aria-pressed={isOtherActive}
+                        disabled={responseDisabled}
+                        onClick={() => {
+                          handleOtherRowToggle(activeQuestion.id);
+                        }}
+                        className={cn(
+                          "flex h-5 min-w-0 flex-1 items-center gap-2.5 rounded-sm bg-transparent outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
+                          responseDisabled ? "cursor-not-allowed" : "cursor-pointer",
                         )}
-                      </span>
-                      <span className="text-sm font-medium">
-                        {gt({ context: "option label for custom user answer" })`Other`}
-                      </span>
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <input
+                      >
+                        <span className="pointer-events-none flex h-5 shrink-0 items-center">
+                          {activeQuestion.multiSelect ? (
+                            <CheckboxMark checked={isOtherActive} />
+                          ) : (
+                            <OptionRadio checked={isOtherActive} />
+                          )}
+                        </span>
+                        <span className="text-sm font-medium">
+                          {gt({ context: "option label for custom user answer" })`Other`}
+                        </span>
+                      </button>
+                      {otherShortcutDigit !== null ? (
+                        <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
+                          <Kbd>{`${shortcutBadgePrefix}${otherShortcutDigit}`}</Kbd>
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="ps-7 pe-1 sm:ps-6.5">
+                      <textarea
                         ref={otherInputRef}
-                        type="text"
+                        rows={1}
                         dir="auto"
                         data-pending-user-input-other-input
                         disabled={responseDisabled}
@@ -639,7 +661,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         }}
                         onKeyDown={handleInlineInputKeyDown}
                         className={cn(
-                          "w-full rounded-md border bg-background/60 px-2 py-0.5 text-sm text-foreground placeholder:text-muted-foreground/70 outline-none transition-colors",
+                          "block max-h-36 w-full resize-none overflow-y-auto rounded-md border bg-background/60 px-2.5 py-1.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/70 outline-none transition-colors",
                           isOtherActive
                             ? "border-primary/45 focus:border-primary/70 focus:ring-1 focus:ring-inset focus:ring-primary/25"
                             : "border-border/60 hover:border-border focus:border-primary/70 focus:ring-1 focus:ring-inset focus:ring-primary/25",
@@ -647,19 +669,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                         )}
                       />
                     </div>
-                    {otherShortcutDigit !== null ? (
-                      <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
-                        <Kbd>{`${shortcutBadgePrefix}${otherShortcutDigit}`}</Kbd>
-                      </span>
-                    ) : null}
                   </div>
                 ) : null}
               </div>
             ) : allowCustomAnswer ? (
               <div className="mt-2 pb-1">
-                <input
+                <textarea
                   ref={otherInputRef}
-                  type="text"
+                  rows={1}
                   dir="auto"
                   data-pending-user-input-other-input
                   disabled={responseDisabled}
@@ -672,7 +689,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   }}
                   onKeyDown={handleInlineInputKeyDown}
                   className={cn(
-                    "w-full rounded-md border border-border/60 bg-background/60 px-2.5 py-1 text-sm text-foreground placeholder:text-muted-foreground/70 outline-none transition-colors hover:border-border focus:border-primary/70 focus:ring-1 focus:ring-inset focus:ring-primary/25",
+                    "block max-h-36 w-full resize-none overflow-y-auto rounded-md border border-border/60 bg-background/60 px-2.5 py-1.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/70 outline-none transition-colors hover:border-border focus:border-primary/70 focus:ring-1 focus:ring-inset focus:ring-primary/25",
                     responseDisabled && "opacity-50 cursor-not-allowed",
                   )}
                 />

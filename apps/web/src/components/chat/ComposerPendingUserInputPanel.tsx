@@ -226,18 +226,26 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     autoAdvanceTimerRef.current = null;
   }, [progress.customAnswer]);
 
+  // The panel's own window: a thread pop-out has its own keys and focus.
+  const ownerDocument = useOwnerWindow().document;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resizes the custom answer textarea height to fit its content as text changes
   useEffect(() => {
     const textarea = otherInputRef.current;
     if (!textarea || isCollapsed || activeQuestion?.id === undefined) return;
     textarea.style.height = "auto";
     if (progress.customAnswer.length > 0) {
-      textarea.style.height = `${Math.min(textarea.scrollHeight, 144)}px`;
+      const borderHeight = textarea.offsetHeight - textarea.clientHeight;
+      const contentHeight = textarea.scrollHeight + borderHeight;
+      textarea.style.height = `${Math.min(contentHeight, 144)}px`;
+      textarea.style.overflowY = contentHeight > 144 ? "auto" : "hidden";
+      if (ownerDocument.activeElement === textarea) {
+        textarea.scrollIntoView({ block: "nearest" });
+      }
+    } else {
+      textarea.style.overflowY = "hidden";
     }
-  }, [activeQuestion?.id, isCollapsed, progress.customAnswer]);
-
-  // The panel's own window: a thread pop-out has its own keys and focus.
-  const ownerDocument = useOwnerWindow().document;
+  }, [activeQuestion?.id, isCollapsed, ownerDocument, progress.customAnswer]);
 
   const clearAutoAdvanceTimer = () => {
     if (autoAdvanceTimerRef.current !== null) {

@@ -40,7 +40,10 @@ import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus
 import { eventDocument, isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
-import { isToggleSourceControlShortcut } from "../../shortcuts/rightPanelShortcuts";
+import {
+  isToggleExplorerShortcut,
+  isToggleSourceControlShortcut,
+} from "../../shortcuts/rightPanelShortcuts";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { subscribePreviewAction } from "../preview/previewActionBus";
 import { dockFloatingPreviewInPanel, panelBrowserTabId } from "../preview/agentOpenedPreviews";
@@ -69,6 +72,7 @@ interface RightPanelActionsInput {
   readonly browserAvailable: boolean;
   readonly canOperatePreview: boolean;
   readonly diffOpen: boolean;
+  readonly filesOpen: boolean;
   readonly sourceControlOpen: boolean;
   readonly previewPanelOpen: boolean;
   readonly rightPanelOpen: boolean;
@@ -115,6 +119,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     browserAvailable,
     canOperatePreview,
     diffOpen,
+    filesOpen,
     sourceControlOpen,
     previewPanelOpen,
     rightPanelOpen,
@@ -204,6 +209,15 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "files");
   };
   const addFilesSurfaceStable = useStableCallback(addFilesSurface);
+  const onToggleFiles = () => {
+    if (!activeThreadRef) return false;
+    if (!activeProject && !filesOpen) return false;
+    const { open, close } = useRightPanelStore.getState();
+    if (filesOpen) return close(activeThreadRef);
+    open(activeThreadRef, "files");
+    return true;
+  };
+  const onToggleFilesStable = useStableCallback(onToggleFiles);
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
@@ -385,7 +399,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     [embedded, togglePreviewPanelStable, view],
   );
 
-  const handleSourceControlShortcut = useEffectEvent((event: KeyboardEvent) => {
+  const handleRightPanelSurfaceShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!shortcutsEnabled) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat)
       return;
@@ -393,17 +407,20 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       return;
     }
     if (isCommandPaletteOpen(view) || isContextMenuOpen()) return;
-    if (!isToggleSourceControlShortcut(event)) return;
+    const isSourceControl = isToggleSourceControlShortcut(event);
+    const isExplorer = !isSourceControl && isToggleExplorerShortcut(event);
+    if (!isSourceControl && !isExplorer) return;
     if (eventDocument(event).querySelector(OPEN_LAYER)) return;
-    if (onToggleSourceControl() === false) return;
+    const handled = isSourceControl ? onToggleSourceControl() : onToggleFiles();
+    if (handled === false) return;
     event.preventDefault();
     event.stopPropagation();
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the Mod+Alt+G Source Control toggle shortcut
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the Mod+Alt+G Source Control and Mod+Alt+E Explorer toggle shortcuts
   useEffect(() => {
     if (embedded || !shortcutsEnabled) return;
-    const listener = (event: KeyboardEvent) => handleSourceControlShortcut(event);
+    const listener = (event: KeyboardEvent) => handleRightPanelSurfaceShortcut(event);
     view.addEventListener("keydown", listener, true);
     return () => view.removeEventListener("keydown", listener, true);
   }, [embedded, shortcutsEnabled, view]);
@@ -436,6 +453,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     moveRightPanelSurfacesStable,
     onOpenToolDiffStable,
     onToggleDiffStable,
+    onToggleFilesStable,
     onToggleSourceControlStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,

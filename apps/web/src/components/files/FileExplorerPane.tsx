@@ -17,6 +17,7 @@ const FILE_CONTENT_MIN_WIDTH = 256;
 export function FileExplorerPane({
   resizable,
   children,
+  side = "right",
   storageKey = "t3code.fileExplorerWidth",
   defaultWidth = 256,
   defaultWidthFraction,
@@ -25,6 +26,7 @@ export function FileExplorerPane({
 }: {
   resizable: boolean;
   children: ReactNode;
+  side?: "left" | "right";
   storageKey?: string;
   defaultWidth?: number;
   defaultWidthFraction?: number;
@@ -34,12 +36,13 @@ export function FileExplorerPane({
   const gt = useGT();
   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
   const [responsiveDefaultWidth, setResponsiveDefaultWidth] = useState(defaultWidth);
+  const resizeEdge = side === "left" ? "right" : "left";
   const { width, setWidth, handlers } = useResizableWidth({
     storageKey,
     defaultWidth: responsiveDefaultWidth,
     minWidth,
     maxWidth,
-    edge: "left",
+    edge: resizeEdge,
   });
 
   return (
@@ -66,7 +69,11 @@ export function FileExplorerPane({
       aria-label={gt`File explorer`}
       className={cn(
         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
-        resizable ? "border-l border-border/60" : "flex-1",
+        resizable
+          ? side === "left"
+            ? "border-r border-border/60"
+            : "border-l border-border/60"
+          : "flex-1",
       )}
       style={
         resizable
@@ -80,6 +87,7 @@ export function FileExplorerPane({
       {resizable ? (
         <RightPanelResizeHandle
           handlers={handlers}
+          edge={resizeEdge}
           label={resizeLabel ?? gt`Resize file explorer`}
           tabIndex={0}
           aria-valuenow={width}
@@ -87,13 +95,14 @@ export function FileExplorerPane({
           aria-valuemax={maxWidth}
           onKeyDown={(event) => {
             if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const growDirection = side === "left" ? 1 : -1;
             let nextWidth: number;
             switch (event.key) {
               case "ArrowLeft":
-                nextWidth = width + 16;
+                nextWidth = width - 16 * growDirection;
                 break;
               case "ArrowRight":
-                nextWidth = width - 16;
+                nextWidth = width + 16 * growDirection;
                 break;
               case "Home":
                 nextWidth = minWidth;

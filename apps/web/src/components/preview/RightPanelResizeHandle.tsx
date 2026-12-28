@@ -7,11 +7,18 @@ interface Props extends Pick<
   "tabIndex" | "onKeyDown" | "aria-valuenow" | "aria-valuemin" | "aria-valuemax"
 > {
   handlers: ResizableWidthHandlers;
+  edge?: "left" | "right";
   className?: string;
   label?: string;
 }
 
-export function RightPanelResizeHandle({ handlers, className, label, ...separatorProps }: Props) {
+export function RightPanelResizeHandle({
+  handlers,
+  edge = "left",
+  className,
+  label,
+  ...separatorProps
+}: Props) {
   return (
     <div
       role="separator"
@@ -19,14 +26,18 @@ export function RightPanelResizeHandle({ handlers, className, label, ...separato
       aria-orientation="vertical"
       {...separatorProps}
       className={cn(
-        "group absolute inset-y-0 left-0 z-40 w-2 cursor-col-resize touch-none select-none",
+        "group absolute inset-y-0 z-40 w-2 cursor-col-resize touch-none select-none",
+        edge === "right" ? "right-0" : "left-0",
         className,
       )}
       {...handlers}
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 left-0 w-px -translate-x-1/2 bg-transparent transition-colors duration-150 group-hover:bg-border group-focus-visible:bg-primary/60 group-active:bg-primary/60"
+        className={cn(
+          "pointer-events-none absolute inset-y-0 w-px bg-transparent transition-colors duration-150 group-hover:bg-border group-focus-visible:bg-primary/60 group-active:bg-primary/60",
+          edge === "right" ? "right-0 translate-x-1/2" : "left-0 -translate-x-1/2",
+        )}
       />
     </div>
   );

@@ -68,10 +68,16 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   pathValue: string;
   kind: "file" | "directory";
   mimeType?: string | undefined;
+  expanded?: boolean;
   theme: "light" | "dark";
   className?: string;
 }) {
-  const icon = resolvePierreIconForEntry(props.pathValue, props.kind, props.mimeType);
+  const icon = resolvePierreIconForEntry(
+    props.pathValue,
+    props.kind,
+    props.mimeType,
+    props.expanded === true,
+  );
 
   if (!icon) {
     return props.kind === "directory" ? (
@@ -81,7 +87,10 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
     );
   }
 
-  const colors = ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default;
+  const isBuiltIn = icon.name.startsWith("file-tree-builtin-");
+  const colors = isBuiltIn
+    ? (ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default)
+    : undefined;
   return (
     <svg
       ref={attachPierreIconSprite}
@@ -89,8 +98,8 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
       data-pierre-icon={icon.name}
       data-icon-token={icon.token}
       className={cn("size-4 shrink-0", props.className)}
-      style={{ color: colors?.[props.theme === "light" ? 0 : 1] }}
-      viewBox="0 0 16 16"
+      style={colors ? { color: colors[props.theme === "light" ? 0 : 1] } : undefined}
+      viewBox={isBuiltIn ? "0 0 16 16" : "0 0 24 24"}
     >
       <use href={`#${icon.name}`} />
     </svg>

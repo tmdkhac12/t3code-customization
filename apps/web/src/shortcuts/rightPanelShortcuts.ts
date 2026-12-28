@@ -26,3 +26,23 @@ export function sourceControlShortcutLabel(
 ): string {
   return isMacPlatform(platform) ? "⌥⌘G" : "Ctrl+Alt+G";
 }
+
+/**
+ * Matches Mod+Alt+E (Cmd+Option+E on macOS, Ctrl+Alt+E elsewhere) to toggle the workspace
+ * Explorer right-panel surface.
+ */
+export function isToggleExplorerShortcut(
+  event: Pick<KeyboardEvent, "altKey" | "code" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
+  platform = typeof navigator !== "undefined" ? navigator.platform : "",
+): boolean {
+  const isMac = isMacPlatform(platform);
+  const hasMod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!hasMod || !event.altKey || event.shiftKey) return false;
+  return event.code === "KeyE" || event.key.toLowerCase() === "e";
+}
+
+export function explorerShortcutLabel(
+  platform = typeof navigator !== "undefined" ? navigator.platform : "",
+): string {
+  return isMacPlatform(platform) ? "⌥⌘E" : "Ctrl+Alt+E";
+}

@@ -43,7 +43,10 @@ import {
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
-import { sourceControlShortcutLabel } from "../shortcuts/rightPanelShortcuts";
+import {
+  explorerShortcutLabel,
+  sourceControlShortcutLabel,
+} from "../shortcuts/rightPanelShortcuts";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
@@ -1329,6 +1332,8 @@ export default function ChatView(props: ChatViewProps) {
       null)
     : null;
   const diffOpen = activeRightPanelSurface?.kind === "diff";
+  const filesOpen =
+    activeRightPanelSurface?.kind === "files" || activeRightPanelSurface?.kind === "file";
   const sourceControlOpen = activeRightPanelSurface?.kind === "source-control";
   const activePreviewMiniPlayer = usePreviewMiniPlayerStore((state) =>
     selectThreadPreviewMiniPlayer(state.byThreadKey, activeThreadRef),
@@ -2920,6 +2925,7 @@ export default function ChatView(props: ChatViewProps) {
     keepFileSurfaceStable,
     moveRightPanelSurfacesStable,
     onOpenToolDiffStable,
+    onToggleFilesStable,
     onToggleSourceControlStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
@@ -2942,6 +2948,7 @@ export default function ChatView(props: ChatViewProps) {
     browserAvailable,
     canOperatePreview,
     diffOpen,
+    filesOpen,
     sourceControlOpen,
     previewPanelOpen,
     rightPanelOpen,
@@ -4144,10 +4151,14 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
+    showFilesControl: !embedded,
     showSourceControlControl: !embedded,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
+    filesAvailable: activeProject !== null,
+    filesOpen,
+    filesShortcutLabel: explorerShortcutLabel(),
     sourceControlAvailable,
     sourceControlOpen,
     sourceControlHasChanges: gitStatusQuery.data?.hasWorkingTreeChanges === true,
@@ -4160,6 +4171,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
     onToggleTerminal: toggleTerminalVisibilityStable,
+    onToggleFiles: onToggleFilesStable,
     onToggleSourceControl: onToggleSourceControlStable,
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,

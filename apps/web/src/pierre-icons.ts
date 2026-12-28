@@ -3,7 +3,11 @@ import {
   getBuiltInSpriteSheet,
   type FileTreeIcons,
 } from "@pierre/trees";
-import { T3_FILE_ICON_SPRITE, T3_PIERRE_ICONS } from "@t3tools/shared/fileTreeIcons";
+import {
+  resolveMaterialFolderIcon,
+  T3_FILE_ICON_SPRITE,
+  T3_PIERRE_ICONS,
+} from "@t3tools/shared/fileTreeIcons";
 import { fileIconPathForMimeType } from "@t3tools/shared/mediaPreview";
 
 import type { ContextChipAccentKind } from "~/lib/contextChipAccents";
@@ -64,12 +68,16 @@ export function resolvePierreIconForEntry(
   pathValue: string,
   kind: "file" | "directory",
   mimeType?: string,
+  expanded = false,
 ): PierreIconResolution | null {
-  if (kind === "directory") return null;
+  if (kind === "directory") {
+    return { name: resolveMaterialFolderIcon(pathValue, expanded) };
+  }
   const icon = resolveFileIcon(pathValue);
   if (icon?.name === "file-tree-builtin-image" && icon.token === undefined)
     return { ...icon, token: "image" };
-  return icon?.token === "default" && mimeType
+  const isDefault = icon?.token === "default" || icon?.name === "t3-mat-default";
+  return isDefault && mimeType
     ? resolveFileIcon(fileIconPathForMimeType(pathValue, mimeType))
     : icon;
 }
@@ -97,7 +105,8 @@ export function documentChipKindForFileName(fileName: string) {
 }
 
 export function hasSpecificPierreIconForFileName(fileName: string): boolean {
-  return resolvePierreIconForEntry(fileName, "file")?.token !== "default";
+  const icon = resolvePierreIconForEntry(fileName, "file");
+  return icon !== null && icon.token !== "default" && icon.name !== "t3-mat-default";
 }
 
 /** Puts the icon sprite in `target` once. An icon finds its symbol only in its own document. */

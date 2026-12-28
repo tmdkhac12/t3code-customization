@@ -1,4 +1,5 @@
 import {
+  FolderTreeIcon,
   GitGraphIcon,
   PanelBottomIcon,
   PanelRightIcon,
@@ -27,11 +28,15 @@ const THREAD_PANEL_HEADER_INSET_PX = 12;
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
+  showFilesControl?: boolean;
   showSourceControlControl?: boolean;
   showRightPanelControl?: boolean;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
+  filesAvailable?: boolean;
+  filesOpen?: boolean;
+  filesShortcutLabel?: string | null;
   sourceControlAvailable?: boolean;
   sourceControlOpen?: boolean;
   sourceControlHasChanges?: boolean;
@@ -45,6 +50,7 @@ export interface PanelLayoutControlsProps {
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
   onToggleTerminal: () => void;
+  onToggleFiles?: () => void;
   onToggleSourceControl?: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
@@ -53,11 +59,15 @@ export interface PanelLayoutControlsProps {
 export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
+  showFilesControl = false,
   showSourceControlControl = false,
   showRightPanelControl = true,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
+  filesAvailable = false,
+  filesOpen = false,
+  filesShortcutLabel = null,
   sourceControlAvailable = false,
   sourceControlOpen = false,
   sourceControlHasChanges = false,
@@ -71,6 +81,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
   onToggleTerminal,
+  onToggleFiles,
   onToggleSourceControl,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -138,6 +149,32 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             disabled={!terminalAvailable}
           >
             <PanelBottomIcon className="size-4" />
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
+      {showFilesControl && onToggleFiles ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={
+            filesAvailable
+              ? filesShortcutLabel
+                ? gt`Toggle file explorer (${{ shortcut: filesShortcutLabel }})`
+                : gt`Toggle file explorer`
+              : gt`File explorer is unavailable`
+          }
+          side="bottom"
+        >
+          <Toggle
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            pressed={filesOpen}
+            onPressedChange={onToggleFiles}
+            aria-label={gt`Toggle file explorer`}
+            data-files-explorer-toggle
+            variant="ghost"
+            size="sm"
+            disabled={!filesAvailable}
+          >
+            <FolderTreeIcon className="size-4" />
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -269,6 +306,7 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       <PanelLayoutControls
         {...props}
         showTerminalControl={false}
+        showFilesControl={false}
         showSourceControlControl={false}
         showRightPanelControl={false}
       />

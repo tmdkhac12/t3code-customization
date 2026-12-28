@@ -63,6 +63,8 @@ vi.mock("~/localApi", async (importOriginal) => {
 vi.mock("~/hooks/useWorkspaceMutationRefresh", () => ({ useWorkspaceMutationRefresh: () => {} }));
 
 function findTreeRow(path: string): HTMLElement | null {
+  const direct = document.querySelector<HTMLElement>(`[data-item-path="${path}"]`);
+  if (direct) return direct;
   for (const host of document.querySelectorAll("*")) {
     const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-item-path="${path}"]`);
     if (row) return row;

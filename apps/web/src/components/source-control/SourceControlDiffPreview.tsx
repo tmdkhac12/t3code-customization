@@ -1,21 +1,30 @@
+import type { CodeViewDiffItem } from "@pierre/diffs";
 import { T, useGT } from "gt-react";
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
+  Columns2Icon,
   FileIcon,
   MinusIcon,
   PlusIcon,
+  Rows3Icon,
+  TextWrapIcon,
   Undo2Icon,
   XIcon,
 } from "lucide-react";
+import { useState } from "react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
+import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Spinner } from "~/components/ui/spinner";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { fnv1a32, getRenderablePatch, useDiffThemeName } from "~/lib/diffRendering";
+import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import {
   splitFilePath,
@@ -247,8 +256,38 @@ export function SourceControlDiffPreview({
 }: SourceControlDiffPreviewProps) {
   const gt = useGT();
   const theme = useRenderedAppearance();
+  const diffThemeName = useDiffThemeName(theme);
+  const [wordWrap, setWordWrap] = useState(true);
+  const [diffLayout, setDiffLayout] = useState<"stacked" | "split">("stacked");
   const { basename, directory } = splitFilePath(target.path);
-  const lines = parseUnifiedDiffLines(diff.patch);
+  const targetKey =
+    target.kind === "commit"
+      ? `${target.commitSha}:${target.path}`
+      : `${target.kind}:${target.path}`;
+  const renderablePatch =
+    !diff.isLoading && !diff.error && !diff.isBinary && diff.patch.trim().length > 0
+      ? getRenderablePatch(diff.patch, `source-control:${targetKey}`)
+      : null;
+  const renderableFile =
+    renderablePatch?.kind === "files" &&
+    renderablePatch.files.length > 0 &&
+    renderablePatch.files[0]!.hunks.length > 0
+      ? renderablePatch.files[0]!
+      : null;
+  const codeViewItems: ReadonlyArray<CodeViewDiffItem<undefined>> =
+    renderableFile === null
+      ? []
+      : [
+          {
+            id: targetKey,
+            type: "diff",
+            fileDiff: renderableFile,
+            version: fnv1a32(
+              `${diff.patch.length}:${renderableFile.cacheKey ?? ""}:${diffLayout}:${wordWrap ? "1" : "0"}`,
+            ),
+          },
+        ];
+  const fallbackLines = renderableFile === null ? parseUnifiedDiffLines(diff.patch) : [];
 
   const canStage =
     (target.kind === "unstaged" || target.kind === "untracked" || target.kind === "conflict") &&
@@ -327,6 +366,49 @@ export function SourceControlDiffPreview({
               </span>
             </Badge>
           ) : null}
+
+          {renderableFile !== null ? (
+            <ToggleGroup
+              aria-label={gt`Diff layout`}
+              className="shrink-0"
+              variant="segmented"
+              value={[diffLayout]}
+              onValueChange={(value) => {
+                const next = value[0];
+                if (next === "stacked" || next === "split") {
+                  setDiffLayout(next);
+                }
+              }}
+            >
+              <Toggle aria-label={gt`Stacked diff view`} value="stacked">
+                <Rows3Icon className="size-3.5" />
+              </Toggle>
+              <Toggle aria-label={gt`Split diff view`} value="split">
+                <Columns2Icon className="size-3.5" />
+              </Toggle>
+            </ToggleGroup>
+          ) : null}
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Toggle
+                  aria-label={
+                    wordWrap ? gt`Disable diff line wrapping` : gt`Enable diff line wrapping`
+                  }
+                  variant="ghost"
+                  size="sm"
+                  pressed={wordWrap}
+                  onPressedChange={(pressed) => setWordWrap(Boolean(pressed))}
+                />
+              }
+            >
+              <TextWrapIcon className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              {wordWrap ? gt`Disable line wrapping` : gt`Enable line wrapping`}
+            </TooltipPopup>
+          </Tooltip>
 
           {canDiscard ? (
             <Tooltip>
@@ -427,7 +509,25 @@ export function SourceControlDiffPreview({
           <FileIcon className="size-6 opacity-60" />
           <T>Binary file cannot be displayed as a text diff.</T>
         </div>
-      ) : lines.length === 0 ? (
+      ) : renderableFile !== null ? (
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background">
+          <div key={`${targetKey}:${theme}`} className="min-h-0 min-w-0 flex-1">
+            <StyledDiffCodeView
+              className="h-full min-h-0 overflow-auto"
+              items={codeViewItems}
+              options={{
+                diffStyle: diffLayout === "split" ? "split" : "unified",
+                lineDiffType: "none",
+                overflow: wordWrap ? "wrap" : "scroll",
+                disableFileHeader: true,
+                theme: diffThemeName,
+                preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                themeType: theme,
+              }}
+            />
+          </div>
+        </div>
+      ) : fallbackLines.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
           <FileIcon className="size-6 opacity-60" />
           <T>No text changes to display for this file.</T>
@@ -435,8 +535,11 @@ export function SourceControlDiffPreview({
       ) : (
         <div className="flex min-h-0 flex-1 bg-code">
           <ScrollArea className="min-h-0 flex-1" focusRing={false}>
-            <div dir="ltr" className="min-w-max py-2 font-mono text-xs leading-5">
-              {lines.map((line) => (
+            <div
+              dir="ltr"
+              className={cn("py-2 font-mono text-xs leading-5", wordWrap ? "w-full" : "min-w-max")}
+            >
+              {fallbackLines.map((line) => (
                 <div
                   key={line.id}
                   className={cn(
@@ -456,7 +559,14 @@ export function SourceControlDiffPreview({
                     {line.newLineNumber ?? ""}
                   </span>
                   <span className="w-4 shrink-0 text-center select-none">{line.marker}</span>
-                  <span className="min-w-0 flex-1 whitespace-pre">{line.content || " "}</span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1",
+                      wordWrap ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre",
+                    )}
+                  >
+                    {line.content || " "}
+                  </span>
                 </div>
               ))}
             </div>

@@ -214,6 +214,7 @@ const truncateReviewSubject = (subject: string) =>
   graphemePrefix(subject, REVIEW_BRANCH_SUBJECT_LIMIT);
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 const SOURCE_CONTROL_FILE_DIFF_MAX_BYTES = 512 * 1024;
+const SOURCE_CONTROL_FULL_FILE_CONTEXT_ARG = "--unified=999999";
 const SOURCE_CONTROL_COMMIT_GRAPH_DEFAULT_LIMIT = 60;
 const SOURCE_CONTROL_COMMIT_GRAPH_MAX_LIMIT = 200;
 const SOURCE_CONTROL_COMMIT_GRAPH_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
@@ -13421,6 +13422,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "diff",
         "--cached",
+        SOURCE_CONTROL_FULL_FILE_CONTEXT_ARG,
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
@@ -13433,6 +13435,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--literal-pathspecs",
         ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "diff",
+        SOURCE_CONTROL_FULL_FILE_CONTEXT_ARG,
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
@@ -13473,6 +13476,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--format=",
         "--first-parent",
         "-m",
+        SOURCE_CONTROL_FULL_FILE_CONTEXT_ARG,
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",

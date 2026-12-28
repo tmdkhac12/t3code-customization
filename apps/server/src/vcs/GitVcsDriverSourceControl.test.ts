@@ -288,6 +288,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             assert.include(commitDiff.patch, "+line2-edited");
             assert.include(commitDiff.patch, "-line2");
 
+            // Full-file context: editing one line in the middle includes distant unchanged lines.
+            const longLines = Array.from({ length: 20 }, (_, i) => `row-${i + 1}`);
+            yield* fs.writeFileString(path.join(repoDir, "long.txt"), `${longLines.join("\n")}\n`);
+            yield* service.stageFiles({ cwd: repoDir, paths: ["long.txt"] });
+            yield* service.commit({ cwd: repoDir, message: "Add long file" });
+
+            const editedLongLines = longLines.map((line, i) => (i === 9 ? "row-10-changed" : line));
+            yield* fs.writeFileString(
+              path.join(repoDir, "long.txt"),
+              `${editedLongLines.join("\n")}\n`,
+            );
+            const unstagedFullDiff = yield* service.getFileDiff({
+              cwd: repoDir,
+              path: "long.txt",
+              scope: "unstaged",
+            });
+            assert.include(unstagedFullDiff.patch, " row-1\n");
+            assert.include(unstagedFullDiff.patch, "-row-10\n+row-10-changed\n");
+            assert.include(unstagedFullDiff.patch, " row-20\n");
+
+            yield* service.stageFiles({ cwd: repoDir, paths: ["long.txt"] });
+            const stagedFullDiff = yield* service.getFileDiff({
+              cwd: repoDir,
+              path: "long.txt",
+              scope: "staged",
+            });
+            assert.include(stagedFullDiff.patch, " row-1\n");
+            assert.include(stagedFullDiff.patch, "-row-10\n+row-10-changed\n");
+            assert.include(stagedFullDiff.patch, " row-20\n");
+
+            const longCommit = yield* service.commit({
+              cwd: repoDir,
+              message: "Edit middle of long file",
+            });
+            const commitFullDiff = yield* service.getFileDiff({
+              cwd: repoDir,
+              path: "long.txt",
+              scope: "commit",
+              commitSha: longCommit.commitSha,
+            });
+            assert.include(commitFullDiff.patch, " row-1\n");
+            assert.include(commitFullDiff.patch, "-row-10\n+row-10-changed\n");
+            assert.include(commitFullDiff.patch, " row-20\n");
+
             yield* fs.writeFileString(path.join(repoDir, "notes.txt"), "alpha\nbeta\n");
             const untrackedDiff = yield* service.getFileDiff({
               cwd: repoDir,

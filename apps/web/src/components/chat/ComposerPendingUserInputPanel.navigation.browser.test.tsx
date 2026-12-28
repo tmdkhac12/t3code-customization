@@ -245,10 +245,10 @@ function PanelProbe(props: ProbeProps) {
   );
 }
 
-it("keeps keyboard focus on the options when an answer moves to the next question", async () => {
+it("waits for Next and Submit instead of auto-advancing when selecting single-select options", async () => {
   await using screen = await render(
     <PanelProbe
-      environmentId={EnvironmentId.make("focus-environment")}
+      environmentId={EnvironmentId.make("manual-advance-environment")}
       projection={questionProjection(threadRef.threadId)}
     />,
   );
@@ -256,19 +256,27 @@ it("keeps keyboard focus on the options when an answer moves to the next questio
   const option = screen.getByRole("button", { name: /Incremental/ });
   option.element().focus();
   await userEvent.keyboard("{Enter}");
-  await act(() => vi.advanceTimersByTime(200));
+  await act(() => vi.advanceTimersByTime(250));
+  await expect.element(screen.getByText("Choose for question 1")).toBeVisible();
+  await expect.element(option).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.click(screen.getByRole("button", { name: /^Next$/ }));
   await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
-  await expect.element(option).toHaveFocus();
-  await expect
-    .element(screen.getByRole("group", { name: "Choose for question 2" }))
-    .toContainElement(option.element() as HTMLElement);
 
   const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
   elsewhere.element().focus();
   await userEvent.keyboard("1");
-  await act(() => vi.advanceTimersByTime(200));
-  await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
+  await act(() => vi.advanceTimersByTime(250));
+  await expect.element(screen.getByText("Choose for question 2")).toBeVisible();
   await expect.element(elsewhere).toHaveFocus();
+
+  await userEvent.click(screen.getByRole("button", { name: /^Next$/ }));
+  await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: /Incremental/ }));
+  await act(() => vi.advanceTimersByTime(250));
+  await expect.element(screen.getByText("Choose for question 3")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Submit answers" })).toBeEnabled();
 });
 
 it("stays on the question when an own answer is typed right after picking an option", async () => {
@@ -499,10 +507,10 @@ it("keeps custom Other text alongside checked options in multi-select without di
   });
 });
 
-it("cancels single-select auto-advance and clears the picked option when Other is selected", async () => {
+it("clears the picked single-select option when Other is selected", async () => {
   await using screen = await render(
     <PanelProbe
-      environmentId={EnvironmentId.make("select-other-cancels-advance")}
+      environmentId={EnvironmentId.make("select-other-clears-option")}
       projection={questionProjection(threadRef.threadId)}
     />,
   );
@@ -511,7 +519,7 @@ it("cancels single-select auto-advance and clears the picked option when Other i
   option.element().focus();
   await userEvent.keyboard("{Enter}");
 
-  // Clicking Other cancels the 200ms auto-advance, unchecks Incremental, and focuses the inline input.
+  // Selecting Other unchecks Incremental and focuses the inline input while staying on question 1.
   await userEvent.keyboard("2");
   await act(() => vi.advanceTimersByTime(250));
 

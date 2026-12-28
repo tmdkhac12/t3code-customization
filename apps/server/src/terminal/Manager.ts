@@ -375,6 +375,7 @@ interface TerminalSessionState {
   rows: number;
   process: PtyAdapter.PtyProcess | null;
   shell: string | null;
+  requestedShell: string | null;
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
@@ -2229,6 +2230,7 @@ interface TerminalManagerOptions {
   historyByteLimit?: number;
   ptyAdapter: PtyAdapter.PtyAdapter["Service"];
   shellResolver?: () => string;
+  defaultShell?: Effect.Effect<string | null>;
   env?: NodeJS.ProcessEnv;
   managedBinaryCacheDir?: string;
   managedBinaryToolsDir?: string;
@@ -2392,6 +2394,10 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     registerTerminalProcesses: portDiscovery.registerTerminalProcesses,
     unregisterTerminal: portDiscovery.unregisterTerminal,
     resolveProviderInstanceEnvironment,
+    defaultShell: serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.defaultTerminalShell),
+      Effect.orElseSucceed(() => null),
+    ),
   });
 });
 
@@ -3744,11 +3750,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
         Effect.andThen(
           Effect.gen(function* () {
+            const configuredDefaultShell =
+              options.defaultShell !== undefined ? yield* options.defaultShell : null;
+            const explicitTerminalShell =
+              session.requestedShell ??
+              (session.runtimeEnv?.T3CODE_TERMINAL_SHELL !== undefined
+                ? session.runtimeEnv.T3CODE_TERMINAL_SHELL
+                : (configuredDefaultShell ?? baseEnv.T3CODE_TERMINAL_SHELL));
             const shellCandidates = yield* resolveShellCandidates(
               shellResolver,
               platform,
               baseEnv,
-              session.runtimeEnv?.T3CODE_TERMINAL_SHELL ?? baseEnv.T3CODE_TERMINAL_SHELL,
+              explicitTerminalShell,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               withShellPreparationTimeout,
@@ -4231,6 +4244,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         rows,
         process: null,
         shell: null,
+        requestedShell: input.shell ?? null,
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
@@ -4278,15 +4292,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       liveSession.runtimeUnsetEnv.join("\0") !== nextRuntimeUnsetEnv.join("\0");
     const nextWorktreePath =
       input.worktreePath !== undefined ? (input.worktreePath ?? null) : liveSession.worktreePath;
+    const nextRequestedShell = input.shell !== undefined ? input.shell : liveSession.requestedShell;
+    const shellChanged =
+      input.shell !== undefined && liveSession.requestedShell !== nextRequestedShell;
     const launchContextChanged =
       liveSession.cwd !== input.cwd ||
       runtimeEnvChanged ||
-      liveSession.worktreePath !== nextWorktreePath;
+      liveSession.worktreePath !== nextWorktreePath ||
+      shellChanged;
 
     if (launchContextChanged) {
       yield* stopProcess(liveSession);
       liveSession.cwd = input.cwd;
       liveSession.worktreePath = nextWorktreePath;
+      liveSession.requestedShell = nextRequestedShell;
       liveSession.runtimeEnv = nextRuntimeEnv;
       liveSession.runtimeUnsetEnv = nextRuntimeUnsetEnv;
       liveSession.history.clear();
@@ -4300,6 +4319,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       liveSession.runtimeEnv = nextRuntimeEnv;
       liveSession.runtimeUnsetEnv = nextRuntimeUnsetEnv;
       liveSession.worktreePath = nextWorktreePath;
+      liveSession.requestedShell = nextRequestedShell;
       liveSession.history.clear();
       liveSession.pendingHistoryControlSequence = "";
       liveSession.pendingProcessEvents = [];

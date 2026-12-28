@@ -1148,6 +1148,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
   },
   {
+    id: "default-terminal-shell",
+    title: msg("Default terminal shell"),
+    to: "/settings/general",
+    searchTerms: [msg("Terminal"), "shell bash zsh fish powershell cmd default profile"],
+  },
+  {
     id: "quit-confirmation",
     title: msg("Quit shortcut"),
     to: "/settings/general",

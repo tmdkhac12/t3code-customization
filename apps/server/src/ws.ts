@@ -280,6 +280,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import { discoverAvailableTerminalShells } from "./terminal/shells.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
@@ -2315,6 +2316,9 @@ export const layerServerConfigWsRpc = (options: {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
+      const cachedTerminalShells = yield* Effect.cached(
+        resolveAvailableEditorsForConfig(discoverAvailableTerminalShells()),
+      );
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
@@ -2384,20 +2388,26 @@ export const layerServerConfigWsRpc = (options: {
           currentSettings,
           settingsClient,
         );
-        const discovery = yield* resolveOpenDiscoveryForConfig({
-          editors: loadOptions.deferOpenDiscovery
-            ? Effect.succeed([])
-            : externalLauncher.resolveAvailableEditors(),
-          fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
-          remoteOpenTargets: loadOptions.deferOpenDiscovery
-            ? Effect.succeed([])
-            : remoteOpenTargets.resolveTargets(),
-          directEndpoints:
-            loadOptions.directEndpoints ??
-            (loadOptions.deferOpenDiscovery
-              ? directEndpoints.resolveAvailable()
-              : directEndpoints.resolve()),
-        });
+        const { discovery, availableTerminalShells } = yield* Effect.all(
+          {
+            discovery: resolveOpenDiscoveryForConfig({
+              editors: loadOptions.deferOpenDiscovery
+                ? Effect.succeed([])
+                : externalLauncher.resolveAvailableEditors(),
+              fileManagerRevealKind: externalLauncher.resolveFileManagerRevealKind(),
+              remoteOpenTargets: loadOptions.deferOpenDiscovery
+                ? Effect.succeed([])
+                : remoteOpenTargets.resolveTargets(),
+              directEndpoints:
+                loadOptions.directEndpoints ??
+                (loadOptions.deferOpenDiscovery
+                  ? directEndpoints.resolveAvailable()
+                  : directEndpoints.resolve()),
+            }),
+            availableTerminalShells: cachedTerminalShells,
+          },
+          { concurrency: "unbounded" },
+        );
 
         return {
           environment:
@@ -2419,6 +2429,7 @@ export const layerServerConfigWsRpc = (options: {
           issues: keybindingsConfig.issues,
           providers,
           ...discovery,
+          availableTerminalShells,
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,

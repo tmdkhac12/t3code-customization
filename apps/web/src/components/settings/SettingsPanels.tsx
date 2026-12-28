@@ -881,6 +881,22 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const { environment, connectedEnvironments } = useSettingsScope();
+  const availableTerminalShells = environment?.serverConfig?.availableTerminalShells ?? [];
+  const systemDefaultShell =
+    availableTerminalShells.find((shell) => shell.isSystemDefault) ??
+    availableTerminalShells[0] ??
+    null;
+  const terminalShellValue = settings.defaultTerminalShell ?? "__system_default__";
+  const selectedTerminalShellOption = availableTerminalShells.find(
+    (shell) => shell.path === settings.defaultTerminalShell,
+  );
+  const selectedTerminalShellLabel =
+    settings.defaultTerminalShell === null
+      ? systemDefaultShell
+        ? gt`System default (${{ shell: systemDefaultShell.name }})`
+        : gt`System default`
+      : (selectedTerminalShellOption?.name ?? settings.defaultTerminalShell);
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
@@ -1204,6 +1220,63 @@ export function GeneralSettingsPanel() {
             }
           />
         ) : null}
+      </SettingsSection>
+
+      <SettingsSection id="terminal" title={gt`Terminal`}>
+        <SettingsRow
+          {...setting("default-terminal-shell")}
+          description={<T>Shell used when opening new terminals on this machine.</T>}
+          resetAction={
+            settings.defaultTerminalShell !== null ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset default terminal shell to system default`}
+                onClick={() => updateSettings({ defaultTerminalShell: null })}
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={terminalShellValue}
+              disabled={connectedEnvironments.length === 0}
+              onValueChange={(value) => {
+                if (typeof value !== "string") return;
+                updateSettings({
+                  defaultTerminalShell: value === "__system_default__" ? null : value,
+                });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-56"
+                aria-label={gt`Default terminal shell`}
+              >
+                <SelectValue>{selectedTerminalShellLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="__system_default__">
+                  {systemDefaultShell
+                    ? gt`System default (${{ shell: systemDefaultShell.name }})`
+                    : gt`System default`}
+                </SelectItem>
+                {availableTerminalShells.map((shell) => (
+                  <SelectItem hideIndicator key={shell.id} value={shell.path}>
+                    <span className="flex w-full items-center justify-between gap-3">
+                      <span>{shell.name}</span>
+                      <span className="truncate font-mono text-2xs text-muted-foreground">
+                        {shell.path}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+                {settings.defaultTerminalShell !== null && !selectedTerminalShellOption ? (
+                  <SelectItem hideIndicator value={settings.defaultTerminalShell}>
+                    <span className="font-mono text-xs">{settings.defaultTerminalShell}</span>
+                  </SelectItem>
+                ) : null}
+              </SelectPopup>
+            </Select>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="display" title={gt`Display`}>

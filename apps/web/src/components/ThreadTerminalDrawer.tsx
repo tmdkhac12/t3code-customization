@@ -16,6 +16,7 @@ import {
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import {
+  ChevronDown,
   Plus,
   Square,
   SquareSplitHorizontal,
@@ -28,6 +29,7 @@ import {
   AuthPreviewOperateScope,
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -35,7 +37,11 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { TerminalProcessChangedError, type TerminalWriteInput } from "@t3tools/contracts/terminal";
+import {
+  TerminalProcessChangedError,
+  type TerminalShellOption,
+  type TerminalWriteInput,
+} from "@t3tools/contracts/terminal";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -49,6 +55,22 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemDetail,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
@@ -1493,9 +1515,9 @@ interface ThreadTerminalDrawerProps {
   activeTerminalId: string;
   terminalGroups: ThreadTerminalGroup[];
   activeTerminalGroupId: string;
-  onSplitTerminal: () => void;
-  onSplitTerminalVertical: () => void;
-  onNewTerminal: () => void;
+  onSplitTerminal: (shell?: string) => void;
+  onSplitTerminalVertical: (shell?: string) => void;
+  onNewTerminal: (shell?: string) => void;
   onHideTerminal?: () => void;
   toggleShortcutLabel?: string | undefined;
   splitShortcutLabel?: string | undefined;
@@ -1518,6 +1540,138 @@ function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
         {children}
       </div>
     </div>
+  );
+}
+
+const SYSTEM_DEFAULT_SHELL_VALUE = "__system_default__";
+
+function TerminalShellProfileMenu(props: {
+  readonly shells: ReadonlyArray<TerminalShellOption>;
+  readonly defaultTerminalShell: string | null;
+  readonly canOperateTerminal: boolean;
+  readonly canWriteSettings: boolean;
+  readonly canSplit: boolean;
+  readonly triggerClassName: string;
+  readonly onNewTerminal: (shell: string) => void;
+  readonly onSplitTerminal: (shell: string) => void;
+  readonly onSelectDefaultShell: (shell: string | null) => void;
+}) {
+  const gt = useGT();
+  if (props.shells.length === 0) return null;
+  const systemDefaultShell =
+    props.shells.find((shell) => shell.isSystemDefault) ?? props.shells[0] ?? null;
+  const effectiveDefaultPath = props.defaultTerminalShell ?? systemDefaultShell?.path ?? null;
+  const radioValue = props.defaultTerminalShell ?? SYSTEM_DEFAULT_SHELL_VALUE;
+
+  return (
+    <Menu>
+      <MenuTrigger
+        disabled={!props.canOperateTerminal}
+        render={
+          <button
+            type="button"
+            aria-label={gt`Launch shell profile`}
+            data-terminal-shell-menu-trigger
+            className={cn(
+              props.triggerClassName,
+              !props.canOperateTerminal && "cursor-not-allowed opacity-64",
+            )}
+          />
+        }
+      >
+        <ChevronDown className="size-3" />
+      </MenuTrigger>
+      <MenuPopup align="end" side="bottom" sideOffset={6} width="content">
+        <MenuGroup>
+          <MenuGroupLabel>{gt`New terminal with shell`}</MenuGroupLabel>
+          {props.shells.map((shell) => {
+            const isDefault = shell.path === effectiveDefaultPath;
+            return (
+              <MenuItem
+                key={shell.id}
+                onClick={() => props.onNewTerminal(shell.path)}
+                data-terminal-shell-launch={shell.path}
+              >
+                <TerminalSquare className="size-3.5 text-muted-foreground" />
+                <span className="flex items-center gap-1.5">
+                  <span>{shell.name}</span>
+                  {isDefault ? (
+                    <span className="rounded bg-accent px-1 py-0.5 text-2xs font-medium text-muted-foreground">
+                      {gt`Default`}
+                    </span>
+                  ) : null}
+                </span>
+                <MenuItemDetail>{shell.path}</MenuItemDetail>
+              </MenuItem>
+            );
+          })}
+        </MenuGroup>
+        {props.canSplit ? (
+          <>
+            <MenuSeparator />
+            <MenuSub>
+              <MenuSubTrigger>
+                <SquareSplitHorizontal className="size-3.5 text-muted-foreground" />
+                <span>{gt`Split terminal with shell`}</span>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                {props.shells.map((shell) => (
+                  <MenuItem key={shell.id} onClick={() => props.onSplitTerminal(shell.path)}>
+                    <TerminalSquare className="size-3.5 text-muted-foreground" />
+                    <span>{shell.name}</span>
+                    <MenuItemDetail>{shell.path}</MenuItemDetail>
+                  </MenuItem>
+                ))}
+              </MenuSubPopup>
+            </MenuSub>
+          </>
+        ) : null}
+        {props.canWriteSettings ? (
+          <>
+            <MenuSeparator />
+            <MenuSub>
+              <MenuSubTrigger data-terminal-default-shell-submenu>
+                <span>{gt`Select default shell`}</span>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                <MenuRadioGroup
+                  value={radioValue}
+                  onValueChange={(value) => {
+                    if (typeof value !== "string") return;
+                    props.onSelectDefaultShell(value === SYSTEM_DEFAULT_SHELL_VALUE ? null : value);
+                  }}
+                >
+                  <MenuRadioItem value={SYSTEM_DEFAULT_SHELL_VALUE}>
+                    <span className="flex w-full items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate">
+                        {systemDefaultShell
+                          ? gt`System default (${{ shell: systemDefaultShell.name }})`
+                          : gt`System default`}
+                      </span>
+                      <MenuRadioItemIndicator />
+                    </span>
+                  </MenuRadioItem>
+                  <MenuSeparator />
+                  {props.shells.map((shell) => (
+                    <MenuRadioItem
+                      key={shell.id}
+                      value={shell.path}
+                      data-terminal-default-shell-option={shell.path}
+                    >
+                      <span className="flex w-full items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate">{shell.name}</span>
+                        <MenuItemDetail>{shell.path}</MenuItemDetail>
+                        <MenuRadioItemIndicator />
+                      </span>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuSubPopup>
+            </MenuSub>
+          </>
+        ) : null}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -1789,6 +1943,32 @@ export default function ThreadTerminalDrawer({
   const gt = useGT();
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
+  const canWriteSettings = useEnvironmentScope(threadRef.environmentId, AuthSettingsWriteScope);
+  const configAtom = serverEnvironment.configValueAtom(threadRef.environmentId);
+  const availableTerminalShells =
+    useAtomValue(configAtom, (config) => config?.availableTerminalShells) ?? [];
+  const defaultTerminalShell =
+    useAtomValue(configAtom, (config) => config?.settings.defaultTerminalShell) ?? null;
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const handleSelectDefaultShell = (shell: string | null) => {
+    if (!canWriteSettings) return;
+    void updateServerSettings({
+      environmentId: threadRef.environmentId,
+      input: { patch: { defaultTerminalShell: shell } },
+    }).then((result) => {
+      if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not update default shell`,
+          description: thrownErrorMessage(error, messages) ?? gt`Please try again.`,
+        }),
+      );
+    });
+  };
   const terminalArea = workspaceAreaProps("terminal", 5, gt`Terminal`);
   const isPanel = mode === "panel";
   const [advancedTypography] = useLocalStorage(
@@ -1977,17 +2157,17 @@ export default function ThreadTerminalDrawer({
       <X className="size-3.25" />
     </TerminalActionButton>
   );
-  const onSplitTerminalAction = () => {
+  const onSplitTerminalAction = (shell?: string) => {
     if (!canOperateTerminal || hasReachedSplitLimit) return;
-    onSplitTerminal();
+    onSplitTerminal(typeof shell === "string" ? shell : undefined);
   };
-  const onSplitTerminalVerticalAction = () => {
+  const onSplitTerminalVerticalAction = (shell?: string) => {
     if (!canOperateTerminal || hasReachedSplitLimit) return;
-    onSplitTerminalVertical();
+    onSplitTerminalVertical(typeof shell === "string" ? shell : undefined);
   };
-  const onNewTerminalAction = () => {
+  const onNewTerminalAction = (shell?: string) => {
     if (!canOperateTerminal) return;
-    onNewTerminal();
+    onNewTerminal(typeof shell === "string" ? shell : undefined);
   };
   const confirmCloseTerminal = (terminalId: string) => {
     if (!canOperateTerminal) return;
@@ -2126,14 +2306,27 @@ export default function ThreadTerminalDrawer({
           <p>
             <T>No terminal sessions for this thread yet.</T>
           </p>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={onNewTerminalAction}
-            disabled={!canOperateTerminal}
-          >
-            {newTerminalActionLabel}
-          </Button>
+          <div className="inline-flex items-center gap-1">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => onNewTerminalAction()}
+              disabled={!canOperateTerminal}
+            >
+              {newTerminalActionLabel}
+            </Button>
+            <TerminalShellProfileMenu
+              shells={availableTerminalShells}
+              defaultTerminalShell={defaultTerminalShell}
+              canOperateTerminal={canOperateTerminal}
+              canWriteSettings={canWriteSettings}
+              canSplit={false}
+              triggerClassName="inline-flex h-6 items-center rounded-md border border-border/80 px-1.5 text-foreground/90 transition-colors hover:bg-accent"
+              onNewTerminal={(shell) => onNewTerminalAction(shell)}
+              onSplitTerminal={(shell) => onSplitTerminalAction(shell)}
+              onSelectDefaultShell={handleSelectDefaultShell}
+            />
+          </div>
         </div>
       </aside>
     );
@@ -2181,11 +2374,22 @@ export default function ThreadTerminalDrawer({
           <TerminalActionButton
             disabled={!canOperateTerminal}
             className="p-1 text-foreground/90 transition-colors hover:bg-accent"
-            onClick={onNewTerminalAction}
+            onClick={() => onNewTerminalAction()}
             label={newTerminalActionLabel}
           >
             <Plus className="size-3.25" />
           </TerminalActionButton>
+          <TerminalShellProfileMenu
+            shells={availableTerminalShells}
+            defaultTerminalShell={defaultTerminalShell}
+            canOperateTerminal={canOperateTerminal}
+            canWriteSettings={canWriteSettings}
+            canSplit={!hasReachedSplitLimit}
+            triggerClassName="inline-flex items-center px-0.5 py-1 text-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
+            onNewTerminal={(shell) => onNewTerminalAction(shell)}
+            onSplitTerminal={(shell) => onSplitTerminalAction(shell)}
+            onSelectDefaultShell={handleSelectDefaultShell}
+          />
           <div className="h-4 w-px bg-border/80" />
           <TerminalActionButton
             disabled={!canOperateTerminal}
@@ -2257,11 +2461,22 @@ export default function ThreadTerminalDrawer({
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
                     className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors hover:bg-accent/70"
-                    onClick={onNewTerminalAction}
+                    onClick={() => onNewTerminalAction()}
                     label={newTerminalActionLabel}
                   >
                     <Plus className="size-3.25" />
                   </TerminalActionButton>
+                  <TerminalShellProfileMenu
+                    shells={availableTerminalShells}
+                    defaultTerminalShell={defaultTerminalShell}
+                    canOperateTerminal={canOperateTerminal}
+                    canWriteSettings={canWriteSettings}
+                    canSplit={!hasReachedSplitLimit}
+                    triggerClassName="inline-flex h-full items-center px-0.5 text-foreground/80 transition-colors hover:bg-accent/70 hover:text-foreground"
+                    onNewTerminal={(shell) => onNewTerminalAction(shell)}
+                    onSplitTerminal={(shell) => onSplitTerminalAction(shell)}
+                    onSelectDefaultShell={handleSelectDefaultShell}
+                  />
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
                     className="inline-flex h-full items-center border-l border-border/70 px-1 text-foreground/90 transition-colors hover:bg-accent/70"

@@ -333,18 +333,22 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     );
   };
   const runShellCommandStable = useStableCallback(runShellCommand);
-  const addTerminalSurface = () => {
+  const addTerminalSurface = (shell?: string) => {
     if (!activeThreadRef) return;
     const launched = terminalActions.launchTerminal({
       place: (terminalId) =>
         useRightPanelStore.getState().openTerminal(activeThreadRef, terminalId),
+      ...(typeof shell === "string" ? { shell } : {}),
     });
     if (!launched) return;
     focusTerminal(activeThreadRef, launched.terminalId);
     void launched.result;
   };
   const addTerminalSurfaceStable = useStableCallback(addTerminalSurface);
-  const splitPanelTerminal = (direction: "horizontal" | "vertical" = "horizontal") => {
+  const splitPanelTerminal = (
+    direction: "horizontal" | "vertical" = "horizontal",
+    shell?: string,
+  ) => {
     if (
       !activeThreadRef ||
       activeRightPanelSurface?.kind !== "terminal" ||
@@ -358,14 +362,17 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         useRightPanelStore
           .getState()
           .splitTerminal(activeThreadRef, surfaceId, terminalId, direction),
+      ...(typeof shell === "string" ? { shell } : {}),
     });
     if (!launched) return;
     focusTerminal(activeThreadRef, launched.terminalId);
     void launched.result;
   };
-  const splitPanelTerminalStable = useStableCallback(splitPanelTerminal);
-  const splitPanelTerminalVertical = () => {
-    splitPanelTerminal("vertical");
+  const splitPanelTerminalStable = useStableCallback((shell?: string) =>
+    splitPanelTerminal("horizontal", typeof shell === "string" ? shell : undefined),
+  );
+  const splitPanelTerminalVertical = (shell?: string) => {
+    splitPanelTerminal("vertical", typeof shell === "string" ? shell : undefined);
   };
   const splitPanelTerminalVerticalStable = useStableCallback(splitPanelTerminalVertical);
   const activatePanelTerminal = (terminalId: string) => {

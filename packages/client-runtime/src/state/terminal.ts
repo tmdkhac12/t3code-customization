@@ -85,6 +85,7 @@ export function createTerminalEnvironmentAtoms<R, E>(
       cwd: input.cwd,
       worktreePath: input.worktreePath,
       env: envEntries && envEntries.length > 0 ? envEntries : undefined,
+      shell: input.shell,
       providerInstanceId: input.providerInstanceId,
       stopOnSettle: input.stopOnSettle,
       restartIfNotRunning: input.restartIfNotRunning,
@@ -559,6 +560,7 @@ export function createTerminalSession(
           cols: input.cols,
           rows: input.rows,
           ...(input.env ? { env: input.env } : {}),
+          ...(input.shell !== undefined ? { shell: input.shell } : {}),
           ...(input.providerInstanceId !== undefined
             ? { providerInstanceId: input.providerInstanceId }
             : {}),

@@ -159,24 +159,25 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     storeSetTerminalHeight(threadRef, height);
   };
 
-  const launchDrawerTerminal = (place: (terminalId: string) => void) => {
+  const launchDrawerTerminal = (place: (terminalId: string) => void, shell?: string) => {
     if (!cwd) return;
     const launched = terminalActions.launchTerminal({
       place,
       location: { cwd, worktreePath: effectiveWorktreePath },
+      ...(typeof shell === "string" ? { shell } : {}),
     });
     if (!launched) return;
     if (visible) focusTerminal(threadRef, launched.terminalId);
     void launched.result;
   };
-  const splitTerminal = useStableCallback(() =>
-    launchDrawerTerminal((terminalId) => storeSplitTerminal(threadRef, terminalId)),
+  const splitTerminal = useStableCallback((shell?: string) =>
+    launchDrawerTerminal((terminalId) => storeSplitTerminal(threadRef, terminalId), shell),
   );
-  const splitTerminalVertical = useStableCallback(() =>
-    launchDrawerTerminal((terminalId) => storeSplitTerminalVertical(threadRef, terminalId)),
+  const splitTerminalVertical = useStableCallback((shell?: string) =>
+    launchDrawerTerminal((terminalId) => storeSplitTerminalVertical(threadRef, terminalId), shell),
   );
-  const createNewTerminal = useStableCallback(() =>
-    launchDrawerTerminal((terminalId) => storeNewTerminal(threadRef, terminalId)),
+  const createNewTerminal = useStableCallback((shell?: string) =>
+    launchDrawerTerminal((terminalId) => storeNewTerminal(threadRef, terminalId), shell),
   );
 
   const activateTerminal = (terminalId: string) => {
@@ -261,9 +262,9 @@ export interface PersistentThreadTerminalPanelProps {
   launchContext: PersistentTerminalLaunchContext | null;
   keybindings: ResolvedKeybindingsConfig;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
-  onSplitTerminal: () => void;
-  onSplitTerminalVertical: () => void;
-  onNewTerminal: () => void;
+  onSplitTerminal: (shell?: string) => void;
+  onSplitTerminalVertical: (shell?: string) => void;
+  onNewTerminal: (shell?: string) => void;
   onActiveTerminalChange: (terminalId: string) => void;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   splitShortcutLabel?: string | undefined;

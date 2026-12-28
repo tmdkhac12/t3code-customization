@@ -256,6 +256,16 @@ const TerminalSessionInput = Schema.Struct({
 });
 export type TerminalSessionInput = typeof TerminalSessionInput.Encoded;
 
+const TerminalShellSchema = TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(512));
+
+export const TerminalShellOption = Schema.Struct({
+  id: TerminalShellSchema,
+  name: TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128)),
+  path: TerminalShellSchema,
+  isSystemDefault: Schema.optionalKey(Schema.Boolean),
+});
+export type TerminalShellOption = typeof TerminalShellOption.Type;
+
 export const TerminalOpenInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   cwd: NonBlankString,
@@ -263,6 +273,7 @@ export const TerminalOpenInput = Schema.Struct({
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
+  shell: Schema.optional(TerminalShellSchema),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   stopOnSettle: Schema.optional(Schema.Boolean),
 });
@@ -287,6 +298,7 @@ export const TerminalAttachInput = Schema.Struct({
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
   env: Schema.optional(TerminalEnvSchema),
+  shell: Schema.optional(TerminalShellSchema),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   stopOnSettle: Schema.optional(Schema.Boolean),
   restartIfNotRunning: Schema.optional(Schema.Boolean),

@@ -370,6 +370,15 @@ export function applyServerConfigProjection(
               : { shellRevealInFileManagerKind: payload.shellRevealInFileManagerKind }),
           };
         }
+        if (payload.availableTerminalShells !== undefined) {
+          next = {
+            ...next,
+            availableTerminalShells: reuseUnchanged(
+              projection.config.availableTerminalShells,
+              payload.availableTerminalShells,
+            ),
+          };
+        }
         if (payload.remoteOpenTargets !== undefined) {
           next = {
             ...next,

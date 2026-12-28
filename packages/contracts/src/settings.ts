@@ -1626,6 +1626,10 @@ export const ServerSettings = Schema.Struct({
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
+  /** Null uses the host's system default shell ($SHELL on POSIX, pwsh/PowerShell on Windows). */
+  defaultTerminalShell: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(512))).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 
   projectSettingsOverrides: Schema.Record(
     ProjectId,
@@ -2424,6 +2428,9 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
+  defaultTerminalShell: Schema.optionalKey(
+    Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+  ),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(

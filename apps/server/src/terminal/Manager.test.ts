@@ -59,6 +59,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as TerminalManager from "./Manager.ts";
+import { discoverAvailableTerminalShells, parseEtcShells } from "./shells.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -231,6 +232,7 @@ const historyLogPath = (logsDir: string, threadId = "thread-1") =>
 
 interface CreateManagerOptions {
   shellResolver?: () => string;
+  defaultShell?: Effect.Effect<string | null>;
   env?: NodeJS.ProcessEnv;
   subprocessInspector?: (terminalPid: number) => Effect.Effect<{
     readonly hasRunningSubprocess: boolean;
@@ -288,6 +290,7 @@ const createManager = (
           ? { historyByteLimit: options.historyByteLimit }
           : {}),
         ...(options.shellResolver !== undefined ? { shellResolver: options.shellResolver } : {}),
+        ...(options.defaultShell !== undefined ? { defaultShell: options.defaultShell } : {}),
         ...(options.env !== undefined ? { env: options.env } : {}),
         ...(options.subprocessInspector !== undefined
           ? { subprocessInspector: options.subprocessInspector }
@@ -2091,6 +2094,38 @@ it.layer(
             .some((input) => input.shell !== "/definitely/missing-shell"),
         ).toBe(true);
       }
+    }),
+  );
+
+  it.effect("prefers explicit open shell over configured defaultShell and system shell", () =>
+    Effect.gen(function* () {
+      let configuredDefault: string | null = "/usr/bin/fish";
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        shellResolver: () => "/bin/bash",
+        defaultShell: Effect.sync(() => configuredDefault),
+        env: { SHELL: "/bin/bash" },
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+
+      yield* manager.open(openInput({ terminalId: "default-term" }));
+      expect(ptyAdapter.spawnInputs[0]?.shell).toBe("/usr/bin/fish");
+
+      yield* manager.open(openInput({ terminalId: "explicit-term", shell: "/bin/zsh" }));
+      expect(ptyAdapter.spawnInputs[1]?.shell).toBe("/bin/zsh");
+
+      configuredDefault = null;
+      yield* manager.open(openInput({ terminalId: "system-term" }));
+      expect(ptyAdapter.spawnInputs[2]?.shell).toBe("/bin/bash");
+    }),
+  );
+
+  it.effect("discovers executable shells and parses /etc/shells comments", () =>
+    Effect.gen(function* () {
+      expect(
+        parseEtcShells("# /etc/shells\n\n/bin/sh\n  /bin/bash  \nrelative/sh\n/usr/bin/zsh\n"),
+      ).toEqual(["/bin/sh", "/bin/bash", "/usr/bin/zsh"]);
+      const shells = yield* discoverAvailableTerminalShells();
+      expect(shells.length).toBeGreaterThan(0);
+      expect(shells.filter((shell) => shell.isSystemDefault)).toHaveLength(1);
     }),
   );
 

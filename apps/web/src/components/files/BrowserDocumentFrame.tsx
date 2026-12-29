@@ -58,6 +58,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
 import { normalizeModifierKey } from "~/shortcutModifierState";
@@ -392,8 +393,14 @@ export function HtmlRenderDocument(props: {
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
+  const selectionToolbarEnabled = useClientSettings((settings) => settings.selectionToolbarEnabled);
   const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
-  const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  if (!selectionToolbarEnabled && selection !== null) {
+    setSelection(null);
+  }
+  const activeSelection = selectionToolbarEnabled ? selection : null;
+  const tooLong =
+    activeSelection && activeSelection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const menuRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
   const pendingCite = useRef<{
@@ -403,7 +410,7 @@ export function HtmlRenderDocument(props: {
   const selectionAction = (action: ((text: string) => boolean) | undefined) =>
     action &&
     (() => {
-      if (!selection || !action(selection.text)) return;
+      if (!activeSelection || !action(activeSelection.text)) return;
       setSelection(null);
       props.onSelectionHandled?.();
     });
@@ -445,7 +452,7 @@ export function HtmlRenderDocument(props: {
   });
   const canForward = (command: KeybindingCommand) =>
     HTML_RENDER_SHORTCUT_COMMANDS.has(command) ||
-    (command === "chat.citeSelection" && !!props.onCite && !!selection && !tooLong);
+    (command === "chat.citeSelection" && !!props.onCite && !!activeSelection && !tooLong);
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
     .filter((binding) => !canForward(binding.command))
     .map((binding) => resolve(binding.shortcut));
@@ -529,7 +536,7 @@ export function HtmlRenderDocument(props: {
       return;
     }
     const active = frame.ownerDocument.activeElement;
-    if (props.onCite || props.onAskInSideChat) {
+    if (selectionToolbarEnabled && (props.onCite || props.onAskInSideChat)) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
         if (active === frame || (selected === null && !menuRef.current?.contains(active))) {
@@ -616,7 +623,7 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
-      {(props.onCite || props.onAskInSideChat) && selection ? (
+      {selectionToolbarEnabled && (props.onCite || props.onAskInSideChat) && activeSelection ? (
         <AssistantSelectionMenu
           ref={(menu) => {
             menuRef.current = menu;
@@ -632,10 +639,10 @@ export function HtmlRenderDocument(props: {
               bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
               viewport: { width: view.innerWidth, height: view.innerHeight },
               selection: {
-                top: box.top + selection.top * zoom,
-                bottom: box.top + selection.bottom * zoom,
+                top: box.top + activeSelection.top * zoom,
+                bottom: box.top + activeSelection.bottom * zoom,
               },
-              anchorLeft: box.left + selection.left * zoom,
+              anchorLeft: box.left + activeSelection.left * zoom,
               size,
             });
             menu.style.left = `${(position.x - box.left) / zoom}px`;

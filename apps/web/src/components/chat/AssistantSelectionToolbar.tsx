@@ -27,7 +27,6 @@ import {
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
   selectionClipRects,
-  type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -61,7 +60,7 @@ export function AssistantSelectionToolbar({
     citation: AssistantCitation;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft" | "release"
+      "bounds" | "selection" | "anchorLeft"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -122,7 +121,6 @@ export function AssistantSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      release: onCite ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -139,7 +137,7 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (release: SelectionPoint | null) => {
+    const update = () => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -191,9 +189,8 @@ export function AssistantSelectionToolbar({
         placement: {
           bounds: viewportRect,
           selection: rect,
-          // The message's own edge, so selections without a release point share one column.
+          // The message's own edge, so every selection in it shows the actions in one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
-          release,
         },
       });
     };

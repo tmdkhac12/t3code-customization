@@ -602,6 +602,15 @@ const SETTINGS_SEARCH_ITEMS = [
   },
 
   {
+    id: "selection-toolbar",
+    title: msg("Selection toolbar"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("Text selection"),
+      msg("cite quote ask in side chat highlight popup menu floating toolbar"),
+    ],
+  },
+  {
     id: "open-threads-at-last-user-message",
     title: msg("Open threads at your last message"),
     to: "/settings/chat",

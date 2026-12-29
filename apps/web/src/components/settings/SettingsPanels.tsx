@@ -616,6 +616,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage
       ? [gt`Open threads at your last message`]
       : []),
+    ...(settings.selectionToolbarEnabled !== DEFAULT_UNIFIED_SETTINGS.selectionToolbarEnabled
+      ? [gt`Selection toolbar`]
+      : []),
     ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
       ? [gt`Screen reader announcements`]
       : []),
@@ -753,6 +756,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       openThreadsAtLastUserMessage: DEFAULT_UNIFIED_SETTINGS.openThreadsAtLastUserMessage,
+      selectionToolbarEnabled: DEFAULT_UNIFIED_SETTINGS.selectionToolbarEnabled,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
@@ -1691,6 +1695,35 @@ export function ChatSettingsPanel() {
                 </SelectItem>
               </SelectPopup>
             </Select>
+          }
+        />
+      </SettingsSection>
+
+      <SettingsSection id="text-selection" title={gt`Text selection`}>
+        <SettingsRow
+          {...setting("selection-toolbar")}
+          description={gt`Show quick actions like Cite and Ask in side chat above selected text in replies.`}
+          resetAction={
+            settings.selectionToolbarEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.selectionToolbarEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset selection toolbar to default`}
+                onClick={() =>
+                  updateSettings({
+                    selectionToolbarEnabled: DEFAULT_UNIFIED_SETTINGS.selectionToolbarEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.selectionToolbarEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ selectionToolbarEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Selection toolbar`}
+            />
           }
         />
       </SettingsSection>

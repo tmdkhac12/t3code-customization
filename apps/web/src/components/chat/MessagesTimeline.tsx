@@ -529,6 +529,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const openAtLastUserMessage = useClientSettings(
     (settings) => settings.openThreadsAtLastUserMessage,
   );
+  const selectionToolbarEnabled = useClientSettings((settings) => settings.selectionToolbarEnabled);
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
@@ -1932,7 +1933,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
           >
-            {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
+            {selectionToolbarEnabled &&
+            (onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
               <AssistantSelectionToolbar
                 isWorking={isWorking}

@@ -2912,6 +2912,8 @@
   "a0b1a4886f7327ff": "Branches existantes",
   "80f07b79587c75c0": "Chargement des branches...",
   "e5779ad26d05f1a2": "Aucune branche locale trouvée.",
+  "79b7ead429189103": "Extraire en HEAD détaché (-d)",
+  "8aa753dfaba22dfb": "Les branches dans un autre worktree sont toujours extraites en mode détaché par défaut.",
   "17003f6a085201ab": "Extraite dans ce fil",
   "06ac784d765d010d": "Branche locale",
   "8f4547d7366e4b98": "(HEAD détachée)",

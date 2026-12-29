@@ -66,6 +66,7 @@ export interface SourceControlBranchOption {
   readonly isCurrent?: boolean | undefined;
   readonly isRemote?: boolean | undefined;
   readonly upstream?: string | null | undefined;
+  readonly worktreePath?: string | null | undefined;
 }
 
 export type SourceControlDiffTarget =

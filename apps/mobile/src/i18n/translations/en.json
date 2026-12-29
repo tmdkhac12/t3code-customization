@@ -2912,6 +2912,8 @@
   "a0b1a4886f7327ff": "Existing branches",
   "80f07b79587c75c0": "Loading branches...",
   "e5779ad26d05f1a2": "No local branches found.",
+  "79b7ead429189103": "Checkout detached (-d)",
+  "8aa753dfaba22dfb": "Branches in another worktree always detach by default.",
   "17003f6a085201ab": "Checked out in this thread",
   "06ac784d765d010d": "Local branch",
   "8f4547d7366e4b98": "(detached HEAD)",

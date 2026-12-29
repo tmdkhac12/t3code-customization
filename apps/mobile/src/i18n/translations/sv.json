@@ -2912,6 +2912,8 @@
   "a0b1a4886f7327ff": "Befintliga grenar",
   "80f07b79587c75c0": "Läser in grenar...",
   "e5779ad26d05f1a2": "Inga lokala grenar hittades.",
+  "79b7ead429189103": "Checka ut fristående (-d)",
+  "8aa753dfaba22dfb": "Grenar i en annan worktree checkas alltid ut fristående som standard.",
   "17003f6a085201ab": "Utcheckad i den här tråden",
   "06ac784d765d010d": "Lokal gren",
   "8f4547d7366e4b98": "(frånkopplat HEAD)",

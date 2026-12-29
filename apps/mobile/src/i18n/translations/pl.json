@@ -2915,6 +2915,8 @@
   "a0b1a4886f7327ff": "Istniejące gałęzie",
   "80f07b79587c75c0": "Ładowanie gałęzi...",
   "e5779ad26d05f1a2": "Nie znaleziono lokalnych gałęzi.",
+  "79b7ead429189103": "Checkout w trybie detached (-d)",
+  "8aa753dfaba22dfb": "Gałęzie w innym worktree domyślnie zawsze przełączają się w trybie detached.",
   "17003f6a085201ab": "Checkout w tym wątku",
   "06ac784d765d010d": "Gałąź lokalna",
   "8f4547d7366e4b98": "(detached HEAD)",

@@ -3,7 +3,11 @@ import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useRightPanelStore } from "../rightPanelStore";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
+import {
+  isBranchInOtherWorktree,
+  resolveCheckoutBranch,
+  shouldDetachBranchCheckout,
+} from "@t3tools/client-runtime/checkout-branch";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -300,6 +304,7 @@ export function BranchToolbarBranchSelector({
 
   const [isBranchMenuOpen, setIsBranchMenuOpen] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
+  const [detachMode, setDetachMode] = useState(false);
   // The server sets started threads' branches; defaulting here would detach the agent from its worktree.
   const threadStarted = serverSession !== null;
   const needsDefaultWorktreeBaseBranch =
@@ -337,20 +342,34 @@ export function BranchToolbarBranchSelector({
   const prReference = parsePullRequestReference(trimmedBranchQuery);
   const isSelectingWorktreeBase =
     effectiveEnvMode === "worktree" && !envLocked && !activeWorktreePath;
-  const isWorktreeChangeBlockedForRef = (refName: VcsRef) =>
-    activeProjectCwd !== null &&
-    isWorktreeChangeBlocked({
-      runtime: serverSession,
-      currentWorktreePath: serverThread ? serverThread.worktreePath : activeWorktreePath,
-      nextWorktreePath: isSelectingWorktreeBase
-        ? null
-        : resolveBranchSelectionTarget({
-            activeProjectCwd,
-            activeProjectCheckoutRoot,
-            activeWorktreePath,
-            refName,
-          }).nextWorktreePath,
-    });
+  const isWorktreeChangeBlockedForRef = (refName: VcsRef) => {
+    if (
+      !isSelectingWorktreeBase &&
+      shouldDetachBranchCheckout({
+        current: refName.current,
+        worktreePath: refName.worktreePath,
+        currentWorktreePath: branchCwd,
+        detach: detachMode,
+      })
+    ) {
+      return false;
+    }
+    return (
+      activeProjectCwd !== null &&
+      isWorktreeChangeBlocked({
+        runtime: serverSession,
+        currentWorktreePath: serverThread ? serverThread.worktreePath : activeWorktreePath,
+        nextWorktreePath: isSelectingWorktreeBase
+          ? null
+          : resolveBranchSelectionTarget({
+              activeProjectCwd,
+              activeProjectCheckoutRoot,
+              activeWorktreePath,
+              refName,
+            }).nextWorktreePath,
+      })
+    );
+  };
   const checkoutPullRequestItemValue =
     canChangeThreadBranch && prReference && onCheckoutPullRequestRequest
       ? `__checkout_pull_request__:${prReference}`
@@ -468,19 +487,38 @@ export function BranchToolbarBranchSelector({
     });
   };
 
-  const handleBranchContextMenu = (event: ReactMouseEvent, branchName: string | null) => {
+  const handleBranchContextMenu = (
+    event: ReactMouseEvent,
+    branchName: string | null,
+    refName?: VcsRef,
+  ) => {
     if (!branchName) return;
     const api = readLocalApi();
     if (!api) return;
     event.preventDefault();
     event.stopPropagation();
-    const items: ContextMenuItem<"copy-branch-name">[] = [
+    const inOtherWorktree =
+      refName !== undefined &&
+      isBranchInOtherWorktree({
+        current: refName.current,
+        worktreePath: refName.worktreePath,
+        currentWorktreePath: branchCwd,
+      });
+    const items: ContextMenuItem<"checkout-detached" | "switch-worktree" | "copy-branch-name">[] = [
+      ...(refName && !isSelectingWorktreeBase && canChangeThreadBranch
+        ? [{ id: "checkout-detached" as const, label: gt`Checkout detached (-d)` }]
+        : []),
+      ...(refName && !isSelectingWorktreeBase && inOtherWorktree && canUpdateThreadBranch
+        ? [{ id: "switch-worktree" as const, label: gt`Switch to worktree` }]
+        : []),
       { id: "copy-branch-name", label: gt`Copy branch name`, icon: "copy" },
     ];
     void api.contextMenu
       .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
       .then((action) => {
         if (action === "copy-branch-name") copyBranchName(branchName);
+        else if (action === "checkout-detached" && refName) void selectBranch(refName, "detach");
+        else if (action === "switch-worktree" && refName) void selectBranch(refName, "worktree");
       });
   };
 
@@ -546,7 +584,10 @@ export function BranchToolbarBranchSelector({
     return resolveConfirmedSelectedRef(listedRef, result._tag === "Success" ? result.value : null);
   };
 
-  const selectBranch = async (listedRef: VcsRef) => {
+  const selectBranch = async (
+    listedRef: VcsRef,
+    mode: "default" | "detach" | "worktree" = detachMode ? "detach" : "default",
+  ) => {
     if (!canUpdateThreadBranch || !branchCwd || !activeProjectCwd || isBranchActionPending) return;
     const isCurrentPick = beginBranchPick();
     const projectCheckoutRoot = activeProjectCheckoutRoot;
@@ -570,6 +611,54 @@ export function BranchToolbarBranchSelector({
     // A later pick made while this one was confirming its worktree wins.
     if (!isCurrentPick()) return;
     latest = readLatestThreadState();
+
+    const shouldDetach =
+      mode === "detach" ||
+      (mode === "default" &&
+        isBranchInOtherWorktree({
+          current: refName.current,
+          worktreePath: refName.worktreePath,
+          currentWorktreePath: branchCwd,
+        }));
+
+    if (shouldDetach) {
+      runBranchAction(async () => {
+        const previousBranch = resolvedActiveBranch;
+        setOptimisticBranch(null);
+        const checkoutKey = pickerCheckoutKey(environmentId, branchCwd);
+        pickerCheckouts.set(checkoutKey, null);
+        const checkoutResult = await switchRef({
+          environmentId,
+          input: {
+            cwd: branchCwd,
+            refName: refName.name,
+            detach: true,
+          },
+        });
+        pickerCheckouts.delete(checkoutKey);
+        if (checkoutResult._tag === "Success") {
+          const applied =
+            (hasServerThread || isCurrentPick()) && setThreadBranch(null, latest.worktreePath);
+          if (applied) {
+            setBranchHold({
+              branch: null,
+              environmentId,
+              checkouts: [{ cwd: branchCwd, replaces: canonicalActiveBranch }],
+            });
+          }
+          setOptimisticBranch(applied ? null : previousBranch);
+          void refreshLocalStatusForPicker({
+            environmentId,
+            input: { cwd: branchCwd },
+          });
+          return;
+        }
+        setOptimisticBranch(previousBranch);
+        reportSwitchFailure(checkoutResult);
+      });
+      return;
+    }
+
     const selectionTarget = resolveBranchSelectionTarget({
       activeProjectCwd,
       activeProjectCheckoutRoot: projectCheckoutRoot,
@@ -785,6 +874,7 @@ export function BranchToolbarBranchSelector({
     }
     if (!open) {
       setBranchQuery("");
+      setDetachMode(false);
     }
   };
 
@@ -800,6 +890,8 @@ export function BranchToolbarBranchSelector({
     [handleOpenChange, isBranchActionPending, isBranchMenuOpen, isInitialBranchesLoadPending],
   );
 
+  const isDetachedHead =
+    branchStatusQuery.data?.isRepo === true && branchStatusQuery.data.refName === null;
   const triggerLabel = resolveBranchTriggerLabel(
     {
       activeWorktreePath,
@@ -807,6 +899,8 @@ export function BranchToolbarBranchSelector({
       resolvedActiveBranch,
       resolvedActiveBranchIsRemote,
       startFromOrigin,
+      isDetached: isDetachedHead,
+      headSha: branchStatusQuery.data?.headSha ?? null,
     },
     messages,
   );
@@ -909,18 +1003,29 @@ export function BranchToolbarBranchSelector({
 
     const refName = branchByName.get(itemValue);
     if (!refName) return null;
+    const detachOnSelect =
+      !isSelectingWorktreeBase &&
+      shouldDetachBranchCheckout({
+        current: refName.current,
+        worktreePath: refName.worktreePath,
+        currentWorktreePath: branchCwd,
+        detach: detachMode,
+      });
 
     return (
       <BranchPickerRefItem
         branch={refName}
         projectCwd={activeProjectCwd}
+        currentCwd={branchCwd}
+        detachOnSelect={detachOnSelect}
         index={index}
         value={itemValue}
         disabled={
           !canUpdateThreadBranch ||
           (!canWriteSourceControl &&
             !isSelectingWorktreeBase &&
-            (!activeProjectCwd ||
+            (detachOnSelect ||
+              !activeProjectCwd ||
               !resolveBranchSelectionTarget({
                 activeProjectCwd,
                 activeProjectCheckoutRoot,
@@ -930,7 +1035,7 @@ export function BranchToolbarBranchSelector({
           isWorktreeChangeBlockedForRef(refName)
         }
         onClick={() => selectPickerItem(itemValue)}
-        onContextMenu={(event) => handleBranchContextMenu(event, itemValue)}
+        onContextMenu={(event) => handleBranchContextMenu(event, itemValue, refName)}
       />
     );
   }
@@ -966,6 +1071,11 @@ export function BranchToolbarBranchSelector({
       originControl={
         isSelectingWorktreeBase
           ? { checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }
+          : undefined
+      }
+      detachControl={
+        !isSelectingWorktreeBase && canChangeThreadBranch
+          ? { checked: detachMode, onCheckedChange: setDetachMode }
           : undefined
       }
       popupProps={{

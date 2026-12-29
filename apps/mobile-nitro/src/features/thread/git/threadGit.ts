@@ -246,7 +246,11 @@ async function syncThreadBranch(
     : AsyncResult.success(undefined);
 }
 
-export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {
+export function checkoutThreadBranch(
+  target: ThreadGitTarget,
+  branch: string,
+  options?: { readonly detach?: boolean },
+) {
   return mutate(
     target,
     "switch_ref",
@@ -255,12 +259,19 @@ export function checkoutThreadBranch(target: ThreadGitTarget, branch: string) {
       const result = await runAtomCommand(
         appAtomRegistry,
         vcsEnvironment.switchRef,
-        { environmentId: target.environmentId, input: { cwd: target.cwd, refName: branch } },
+        {
+          environmentId: target.environmentId,
+          input: {
+            cwd: target.cwd,
+            refName: branch,
+            ...(options?.detach ? { detach: true } : {}),
+          },
+        },
         { reportFailure: false },
       );
       if (AsyncResult.isFailure(result)) return result;
       const sync = await syncThreadBranch(target, target.cwd, {
-        branch: result.value.refName ?? target.branch,
+        branch: options?.detach ? result.value.refName : (result.value.refName ?? target.branch),
         worktreePath: target.worktreePath,
       });
       return AsyncResult.isFailure(sync) ? AsyncResult.failure(sync.cause) : result;

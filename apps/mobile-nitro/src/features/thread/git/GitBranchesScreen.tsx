@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
+import {
+  isBranchInOtherWorktree,
+  resolveCheckoutBranch,
+  shouldDetachBranchCheckout,
+} from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { VcsRef } from "@t3tools/contracts/git";
@@ -21,7 +25,7 @@ import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
-import { ChoiceRow, FieldRow } from "../../settings/controls.tsx";
+import { ChoiceRow, FieldRow, ToggleRow } from "../../settings/controls.tsx";
 import {
   checkoutThreadBranch,
   createThreadBranch,
@@ -105,6 +109,7 @@ export function GitBranchesScreen() {
   const worktreeBaseBranch = baseOverride ?? defaultBaseBranch;
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
+  const [detachMode, setDetachMode] = useState(false);
 
   const finish = (result: unknown) => {
     if (result !== null) returnToThread(navigation, threadRef);
@@ -178,26 +183,46 @@ export function GitBranchesScreen() {
               ? { footer: m(msg("No local branches found.")) }
               : {})}
         >
+          <ToggleRow
+            title={m(msg("Checkout detached (-d)"))}
+            description={m(msg("Branches in another worktree always detach by default."))}
+            value={detachMode}
+            disabled={!allowed}
+            onChange={setDetachMode}
+          />
           {branches.map((branch) => {
-            const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
+            const elsewhere = isBranchInOtherWorktree({
+              current: branch.current,
+              worktreePath: branch.worktreePath,
+              currentWorktreePath: cwd,
+            });
+            const willDetach = shouldDetachBranchCheckout({
+              current: branch.current,
+              worktreePath: branch.worktreePath,
+              currentWorktreePath: cwd,
+              detach: detachMode,
+            });
+            const baseDescription = branch.worktreePath
+              ? elsewhere
+                ? `${m(msg("Checked out in another worktree"))} · -d`
+                : m(msg("Checked out in this thread"))
+              : branch.isDefault
+                ? m(msg("Default branch"))
+                : m(msg("Local branch"));
             return (
               <ChoiceRow
                 key={branch.name}
                 title={branch.name}
-                description={
-                  branch.worktreePath
-                    ? elsewhere
-                      ? m(msg("Checked out in another worktree"))
-                      : m(msg("Checked out in this thread"))
-                    : branch.isDefault
-                      ? m(msg("Default branch"))
-                      : m(msg("Local branch"))
-                }
+                description={willDetach && !elsewhere ? `${baseDescription} · -d` : baseDescription}
                 selected={branch.current}
-                disabled={!allowed || elsewhere}
+                disabled={!allowed}
                 onPress={() => {
                   if (target === null) return;
-                  void checkoutThreadBranch(target, branch.name).then(finish);
+                  void checkoutThreadBranch(
+                    target,
+                    branch.name,
+                    willDetach ? { detach: true } : undefined,
+                  ).then(finish);
                 }}
               />
             );

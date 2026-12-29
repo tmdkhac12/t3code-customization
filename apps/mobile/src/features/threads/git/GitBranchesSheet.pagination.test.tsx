@@ -56,6 +56,9 @@ vi.mock("../../../components/ui/ListChoiceRow", () => ({
     return null;
   },
 }));
+vi.mock("../../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: () => null,
+}));
 vi.mock("./gitSheetComponents", () => ({
   SheetActionButton: (props: PressProps) => {
     useMounted(harness.buttons, props);

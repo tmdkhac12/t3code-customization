@@ -2940,6 +2940,8 @@
   "a0b1a4886f7327ff": "Bestehende Branches",
   "80f07b79587c75c0": "Branches werden geladen...",
   "e5779ad26d05f1a2": "Keine lokalen Branches gefunden.",
+  "79b7ead429189103": "Losgelöst auschecken (-d)",
+  "8aa753dfaba22dfb": "Branches in einem anderen Worktree werden standardmäßig immer losgelöst ausgecheckt.",
   "17003f6a085201ab": "In diesem Thread ausgecheckt",
   "06ac784d765d010d": "Lokaler Branch",
   "8f4547d7366e4b98": "(Detached HEAD)",

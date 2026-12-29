@@ -299,14 +299,21 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       : AsyncResult.success(undefined);
   };
 
-  const onCheckoutSelectedThreadBranch = async (branch: string) => {
+  const onCheckoutSelectedThreadBranch = async (
+    branch: string,
+    options?: { readonly detach?: boolean },
+  ) => {
     return runSelectedThreadGitMutation(
       "switch_ref",
       m(msg("Switching branch")),
       async ({ thread, cwd }) => {
         const result = await switchRef({
           environmentId: thread.environmentId,
-          input: { cwd, refName: branch },
+          input: {
+            cwd,
+            refName: branch,
+            ...(options?.detach ? { detach: true } : {}),
+          },
         });
         if (AsyncResult.isFailure(result)) {
           return result;
@@ -315,7 +322,9 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           thread,
           cwd,
           nextThreadState: {
-            branch: result.value.refName ?? thread.branch,
+            branch: options?.detach
+              ? result.value.refName
+              : (result.value.refName ?? thread.branch),
             worktreePath: selectedThreadWorktreePath,
           },
         });

@@ -83,12 +83,14 @@ function mapVcsRefToBranchOption(entry: {
   readonly current: boolean;
   readonly isRemote?: boolean | undefined;
   readonly upstreamRef?: string | undefined;
+  readonly worktreePath?: string | null | undefined;
 }): SourceControlBranchOption {
   return {
     name: entry.name,
     isCurrent: entry.current,
     isRemote: entry.isRemote === true,
     upstream: entry.upstreamRef ?? null,
+    worktreePath: entry.worktreePath ?? null,
   };
 }
 
@@ -759,13 +761,20 @@ export function SourceControlPanel({
     );
   };
 
-  const handleSwitchBranch = async (branchName: string): Promise<boolean> => {
+  const handleSwitchBranch = async (
+    branchName: string,
+    options?: { readonly detach?: boolean },
+  ): Promise<boolean> => {
     if (normalizedCwd === null || !ensureWriteAllowed()) return false;
     setActionError(null);
     setIsMutating(true);
     const result = await switchRefCmd({
       environmentId,
-      input: { cwd: normalizedCwd, refName: branchName },
+      input: {
+        cwd: normalizedCwd,
+        refName: branchName,
+        ...(options?.detach ? { detach: true } : {}),
+      },
     });
     setIsMutating(false);
     invalidateAfterMutation(normalizedCwd);
@@ -785,7 +794,9 @@ export function SourceControlPanel({
     toastManager.add(
       stackedThreadToast({
         type: "success",
-        title: messages(msg`Switched to ${{ branch: branchName }}`),
+        title: options?.detach
+          ? messages(msg`Checked out ${{ branch: branchName }} (detached)`)
+          : messages(msg`Switched to ${{ branch: branchName }}`),
       }),
     );
     return true;

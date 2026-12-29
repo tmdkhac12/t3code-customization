@@ -1,3 +1,7 @@
+import {
+  isBranchInOtherWorktree,
+  shouldDetachBranchCheckout,
+} from "@t3tools/client-runtime/checkout-branch";
 import { T, Var, part, plural, useGT } from "gt-react";
 import {
   AlertCircleIcon,
@@ -13,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type FormEvent,
@@ -43,6 +48,7 @@ import {
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { Switch } from "~/components/ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -120,7 +126,10 @@ export interface SourceControlViewProps {
     | ((branchName: string, checkout: boolean) => boolean | void | Promise<boolean | void>)
     | undefined;
   readonly onSwitchBranch?:
-    | ((branchName: string) => boolean | void | Promise<boolean | void>)
+    | ((
+        branchName: string,
+        options?: { readonly detach?: boolean },
+      ) => boolean | void | Promise<boolean | void>)
     | undefined;
   readonly onInitRepo?: (() => void) | undefined;
   readonly className?: string | undefined;
@@ -180,6 +189,8 @@ export function SourceControlView({
 
   const [branchPopoverOpen, setBranchPopoverOpen] = useState(false);
   const [branchSearch, setBranchSearch] = useState("");
+  const [detachCheckout, setDetachCheckout] = useState(false);
+  const detachSwitchId = useId();
   const [createBranchOpen, setCreateBranchOpen] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
   const [isCreatingBranch, setIsCreatingBranch] = useState(false);
@@ -370,7 +381,10 @@ export function SourceControlView({
           open={branchPopoverOpen}
           onOpenChange={(open) => {
             setBranchPopoverOpen(open);
-            if (!open) setBranchSearch("");
+            if (!open) {
+              setBranchSearch("");
+              setDetachCheckout(false);
+            }
           }}
         >
           <PopoverTrigger
@@ -406,27 +420,51 @@ export function SourceControlView({
                     <div className="px-2 py-1 text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
                       <T>Local Branches</T>
                     </div>
-                    {localBranchItems.map((item) => (
-                      <button
-                        key={`switch-local:${item.name}`}
-                        type="button"
-                        onClick={() => {
-                          setBranchPopoverOpen(false);
-                          void onSwitchBranch?.(item.name);
-                        }}
-                        className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 text-left text-xs text-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      >
-                        <CheckIcon
-                          className={cn(
-                            "size-3.5 shrink-0 text-primary",
-                            !item.isCurrent && "opacity-0",
-                          )}
-                        />
-                        <span dir="ltr" className="min-w-0 flex-1 truncate">
-                          {item.name}
-                        </span>
-                      </button>
-                    ))}
+                    {localBranchItems.map((item) => {
+                      const inOtherWorktree = isBranchInOtherWorktree({
+                        current: item.isCurrent,
+                        worktreePath: item.worktreePath,
+                      });
+                      const willDetach = shouldDetachBranchCheckout({
+                        current: item.isCurrent,
+                        worktreePath: item.worktreePath,
+                        detach: detachCheckout,
+                      });
+                      const badge = inOtherWorktree
+                        ? `${gt({ context: "git ref badge, checked out in another worktree" })`worktree`} · -d`
+                        : willDetach
+                          ? "-d"
+                          : null;
+                      return (
+                        <button
+                          key={`switch-local:${item.name}`}
+                          type="button"
+                          onClick={() => {
+                            setBranchPopoverOpen(false);
+                            void onSwitchBranch?.(
+                              item.name,
+                              willDetach ? { detach: true } : undefined,
+                            );
+                          }}
+                          className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 text-left text-xs text-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          <CheckIcon
+                            className={cn(
+                              "size-3.5 shrink-0 text-primary",
+                              !item.isCurrent && "opacity-0",
+                            )}
+                          />
+                          <span dir="ltr" className="min-w-0 flex-1 truncate">
+                            {item.name}
+                          </span>
+                          {badge ? (
+                            <span className="shrink-0 text-3xs text-muted-foreground/60">
+                              {badge}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
                   </>
                 ) : null}
 
@@ -441,7 +479,10 @@ export function SourceControlView({
                         type="button"
                         onClick={() => {
                           setBranchPopoverOpen(false);
-                          void onSwitchBranch?.(item.name);
+                          void onSwitchBranch?.(
+                            item.name,
+                            detachCheckout ? { detach: true } : undefined,
+                          );
                         }}
                         className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 text-left text-xs text-foreground outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
@@ -449,6 +490,9 @@ export function SourceControlView({
                         <span dir="ltr" className="min-w-0 flex-1 truncate">
                           {item.name}
                         </span>
+                        {detachCheckout ? (
+                          <span className="shrink-0 text-3xs text-muted-foreground/60">-d</span>
+                        ) : null}
                       </button>
                     ))}
                   </>
@@ -460,6 +504,22 @@ export function SourceControlView({
                   </div>
                 ) : null}
               </div>
+
+              <label
+                htmlFor={detachSwitchId}
+                className="flex cursor-pointer items-center justify-between gap-2 border-t border-border/70 px-1 pt-2 text-xs"
+              >
+                <span className="truncate font-medium text-muted-foreground">
+                  <T>Checkout detached (-d)</T>
+                </span>
+                <Switch
+                  id={detachSwitchId}
+                  checked={detachCheckout}
+                  size="sm"
+                  aria-label={gt`Checkout detached (-d)`}
+                  onCheckedChange={(checked) => setDetachCheckout(Boolean(checked))}
+                />
+              </label>
 
               {onCreateBranch ? (
                 <div className="border-t border-border/70 pt-1.5">

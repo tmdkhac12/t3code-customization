@@ -291,6 +291,8 @@ export function resolveBranchTriggerLabel(
     resolvedActiveBranch: string | null;
     resolvedActiveBranchIsRemote: boolean | null;
     startFromOrigin: boolean;
+    isDetached?: boolean | undefined;
+    headSha?: string | null | undefined;
   },
   resolve: MessageResolver = mSource,
 ): string {
@@ -300,8 +302,15 @@ export function resolveBranchTriggerLabel(
     resolvedActiveBranch,
     resolvedActiveBranchIsRemote,
     startFromOrigin,
+    isDetached = false,
+    headSha = null,
   } = input;
   if (!resolvedActiveBranch) {
+    if (isDetached) {
+      return headSha
+        ? resolve(msg`Detached (${{ sha: headSha.slice(0, 7) }})`)
+        : resolve(msg("Detached HEAD"));
+    }
     return resolve(msg("Select ref"));
   }
   if (effectiveEnvMode === "worktree" && !activeWorktreePath) {

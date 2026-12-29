@@ -12327,8 +12327,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { concurrency: "unbounded" },
       );
 
+      const detach = input.detach === true;
       const localTrackingBranch =
-        remoteExists && !localInputExists
+        !detach && remoteExists && !localInputExists
           ? yield* executeGit(
               "GitVcsDriver.switchRef.localTrackingBranch",
               input.cwd,
@@ -12348,7 +12349,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : null;
 
       const localTrackedBranchCandidate =
-        remoteExists && !localInputExists && !localTrackingBranch
+        !detach && remoteExists && !localInputExists && !localTrackingBranch
           ? yield* executeGit("GitVcsDriver.switchRef.remoteNames", input.cwd, ["remote"], {
               timeoutMs: 5_000,
               allowNonZeroExit: true,
@@ -12380,23 +12381,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? localTrackedBranchCandidate
           : null;
 
-      const checkoutArgs = localInputExists
-        ? ["checkout", input.refName]
-        : newTrackingBranch
-          ? ["checkout", newTrackingBranch]
-          : remoteExists && !localTrackingBranch
-            ? localTrackedBranchCandidate
-              ? [
-                  "checkout",
-                  "--track",
-                  "-b",
-                  localTrackedBranchCandidate,
-                  `refs/remotes/${input.refName}`,
-                ]
-              : ["checkout", "--track", input.refName]
-            : remoteExists && localTrackingBranch
-              ? ["checkout", localTrackingBranch]
-              : ["checkout", input.refName];
+      const checkoutArgs = detach
+        ? [
+            "checkout",
+            "--detach",
+            localInputExists
+              ? input.refName
+              : remoteExists
+                ? `refs/remotes/${input.refName}`
+                : input.refName,
+          ]
+        : localInputExists
+          ? ["checkout", input.refName]
+          : newTrackingBranch
+            ? ["checkout", newTrackingBranch]
+            : remoteExists && !localTrackingBranch
+              ? localTrackedBranchCandidate
+                ? [
+                    "checkout",
+                    "--track",
+                    "-b",
+                    localTrackedBranchCandidate,
+                    `refs/remotes/${input.refName}`,
+                  ]
+                : ["checkout", "--track", input.refName]
+              : remoteExists && localTrackingBranch
+                ? ["checkout", localTrackingBranch]
+                : ["checkout", input.refName];
 
       yield* refuseOptionLikeRefName("GitVcsDriver.switchRef", input.cwd, checkoutArgs.at(-1));
 
@@ -12439,7 +12450,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           timeoutMs: null,
           allowNonZeroExit: true,
           // Creating a branch writes its upstream; Git also guesses a remote branch for a missing name.
-          writesSharedConfig: checkoutArgs[1] === "--track" || (!localInputExists && !remoteExists),
+          writesSharedConfig:
+            !detach && (checkoutArgs[1] === "--track" || (!localInputExists && !remoteExists)),
         },
       );
       if (checkoutResult.exitCode !== 0) {

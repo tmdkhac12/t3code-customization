@@ -8595,6 +8595,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("detaches HEAD on a branch checked out in another worktree when detach is true", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const worktreeDir = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const wtPath = path.join(worktreeDir, "feature-wt");
+        yield* git(cwd, ["worktree", "add", "-b", "feature/in-wt", wtPath]);
+        yield* writeTextFile(wtPath, "wt.txt", "from worktree\n");
+        yield* git(wtPath, ["add", "wt.txt"]);
+        yield* git(wtPath, ["commit", "-m", "worktree commit"]);
+        const wtHead = yield* git(wtPath, ["rev-parse", "HEAD"]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const switched = yield* driver.switchRef({
+          cwd,
+          refName: "feature/in-wt",
+          detach: true,
+        });
+        assert.isNull(switched.refName);
+        assert.equal(yield* git(cwd, ["branch", "--show-current"]), "");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), wtHead);
+      }),
+    );
+
     it.effect("rejects a missing branch without restoring a matching dirty file", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

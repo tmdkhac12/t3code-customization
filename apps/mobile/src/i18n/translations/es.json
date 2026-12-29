@@ -2912,6 +2912,8 @@
   "a0b1a4886f7327ff": "Ramas existentes",
   "80f07b79587c75c0": "Cargando ramas...",
   "e5779ad26d05f1a2": "No se encontraron ramas locales.",
+  "79b7ead429189103": "Checkout separado (-d)",
+  "8aa753dfaba22dfb": "Las ramas activas en otro worktree siempre usan checkout separado por defecto.",
   "17003f6a085201ab": "Con checkout en este hilo",
   "06ac784d765d010d": "Rama local",
   "8f4547d7366e4b98": "(HEAD desacoplado)",

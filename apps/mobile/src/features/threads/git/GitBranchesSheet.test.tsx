@@ -47,6 +47,9 @@ vi.mock("../../../components/ui/ListChoiceRow", () => ({
     return null;
   },
 }));
+vi.mock("../../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: () => null,
+}));
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: state.refName === null ? undefined : { isRepo: true, refName: state.refName },

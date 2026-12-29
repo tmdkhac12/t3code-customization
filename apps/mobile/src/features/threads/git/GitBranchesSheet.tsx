@@ -1,5 +1,9 @@
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
-import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
+import {
+  isBranchInOtherWorktree,
+  resolveCheckoutBranch,
+  shouldDetachBranchCheckout,
+} from "@t3tools/client-runtime/checkout-branch";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -10,6 +14,7 @@ import { FitSheet } from "../../../components/ui/FitSheet";
 import { FormField, FormSection } from "../../../components/ui/FormSection";
 import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
 import { ListSection } from "../../../components/ui/ListSection";
+import { ListToggleRow } from "../../../components/ui/ListToggleRow";
 import { useEnvironmentQuery } from "../../../state/query";
 import { usePaginatedBranches } from "../../../state/queries";
 import { useThreadSelection } from "../../../state/use-thread-selection";
@@ -72,16 +77,10 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
     worktreeBaseBranchOverride ?? currentBranch ?? selectedThread?.branch ?? "main";
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranchName, setWorktreeBranchName] = useState("");
+  const [detachMode, setDetachMode] = useState(false);
 
   const isThisCheckout = (branch: (typeof availableBranches)[number]) =>
     branch.current || branch.worktreePath === currentWorktreePath;
-  const disabledExistingBranchNames: Array<string> = [];
-  for (const branch of availableBranches) {
-    if (branch.worktreePath !== null && !isThisCheckout(branch)) {
-      disabledExistingBranchNames.push(branch.name);
-    }
-  }
-  const disabledExistingBranches = new Set(disabledExistingBranchNames);
 
   return (
     <FitSheet
@@ -166,12 +165,29 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
               : undefined
         }
       >
-        {availableBranches.map((branch, index) => {
-          const disabled = disabledExistingBranches.has(branch.name);
+        <ListToggleRow
+          label={gt`Checkout detached (-d)`}
+          description={gt`Branches in another worktree always detach by default.`}
+          value={detachMode}
+          disabled={!canChangeThreadBranch || busy}
+          onValueChange={setDetachMode}
+        />
+        {availableBranches.map((branch) => {
+          const inOtherWorktree = isBranchInOtherWorktree({
+            current: branch.current,
+            worktreePath: branch.worktreePath,
+            currentWorktreePath,
+          });
+          const willDetach = shouldDetachBranchCheckout({
+            current: branch.current,
+            worktreePath: branch.worktreePath,
+            currentWorktreePath,
+            detach: detachMode,
+          });
           const subtitle = branch.worktreePath
             ? isThisCheckout(branch)
               ? gt`Checked out in this thread`
-              : gt`Checked out in another worktree`
+              : `${gt`Checked out in another worktree`} · -d`
             : branch.isDefault
               ? gt`Default branch`
               : gt`Local branch`;
@@ -180,15 +196,20 @@ export function GitBranchesSheet(_props: GitBranchesSheetProps) {
             <ListChoiceRow
               key={branch.name}
               label={branch.name}
-              description={subtitle}
+              description={willDetach && !inOtherWorktree ? `${subtitle} · -d` : subtitle}
               selected={branch.current}
-              separated={index > 0}
-              disabled={!canChangeThreadBranch || busy || disabled}
+              separated
+              disabled={!canChangeThreadBranch || busy}
               onPress={() => {
-                void gitActions.onCheckoutSelectedThreadBranch(branch.name).then((result) => {
-                  if (result === null || !navigation.isFocused()) return;
-                  navigation.goBack();
-                });
+                void gitActions
+                  .onCheckoutSelectedThreadBranch(
+                    branch.name,
+                    willDetach ? { detach: true } : undefined,
+                  )
+                  .then((result) => {
+                    if (result === null || !navigation.isFocused()) return;
+                    navigation.goBack();
+                  });
               }}
             />
           );

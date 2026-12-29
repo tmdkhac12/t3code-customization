@@ -1,4 +1,5 @@
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { isBranchInOtherWorktree } from "@t3tools/client-runtime/checkout-branch";
 import type { VcsRef } from "@t3tools/contracts/git";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -36,6 +37,7 @@ export function BranchPicker({
   isLoadingRefs = false,
   notice,
   originControl,
+  detachControl,
   popupProps,
   renderItem,
   getItemType,
@@ -56,6 +58,7 @@ export function BranchPicker({
   isLoadingRefs?: boolean;
   notice?: string | null | undefined;
   originControl?: { checked: boolean; onCheckedChange: (checked: boolean) => void } | undefined;
+  detachControl?: { checked: boolean; onCheckedChange: (checked: boolean) => void } | undefined;
   popupProps: Omit<ComponentProps<typeof ComboboxPopup>, "children">;
   renderItem: (value: string, index: number) => ReactNode;
   getItemType?: ((value: string) => string) | undefined;
@@ -64,6 +67,7 @@ export function BranchPicker({
   const gt = useGT();
   const highlightedValueRef = useRef<string | null>(null);
   const startFromOriginSwitchId = useId();
+  const detachSwitchId = useId();
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) highlightedValueRef.current = null;
     onOpenChange(nextOpen);
@@ -196,6 +200,34 @@ export function BranchPicker({
               className="max-w-72 whitespace-normal"
             />
           ) : null}
+          {detachControl ? (
+            <SharedTooltipTrigger
+              render={
+                <label
+                  htmlFor={detachSwitchId}
+                  className="flex cursor-pointer items-center justify-between gap-3 border-t border-border/60 px-3 py-2 text-xs"
+                >
+                  <span className="truncate font-medium text-muted-foreground">
+                    <T>Checkout detached (-d)</T>
+                  </span>
+                  <Switch
+                    id={detachSwitchId}
+                    checked={detachControl.checked}
+                    size="sm"
+                    aria-label={gt`Checkout detached (-d)`}
+                    onCheckedChange={(checked) => detachControl.onCheckedChange(Boolean(checked))}
+                  />
+                </label>
+              }
+              label={
+                <T>
+                  Check out as detached HEAD (git checkout -d). Branches checked out in another
+                  worktree always detach by default.
+                </T>
+              }
+              className="max-w-72 whitespace-normal"
+            />
+          ) : null}
           {notice ? <ComboboxStatus>{notice}</ComboboxStatus> : null}
           {isFetchingNextPage ? (
             <ComboboxStatus>{gt`Loading more refs...`}</ComboboxStatus>
@@ -211,6 +243,8 @@ export function BranchPicker({
 export function BranchPickerRefItem({
   branch: refName,
   projectCwd: activeProjectCwd,
+  currentCwd,
+  detachOnSelect = false,
   index,
   value,
   disabled,
@@ -219,6 +253,8 @@ export function BranchPickerRefItem({
 }: {
   branch: VcsRef;
   projectCwd: string | null;
+  currentCwd?: string | null | undefined;
+  detachOnSelect?: boolean | undefined;
   index: number;
   value?: string;
   disabled?: boolean;
@@ -227,9 +263,12 @@ export function BranchPickerRefItem({
 }) {
   const gt = useGT();
   const itemValue = refName.name;
-  const hasSecondaryWorktree =
-    refName.worktreePath && activeProjectCwd && refName.worktreePath !== activeProjectCwd;
-  const badge = refName.current
+  const hasSecondaryWorktree = isBranchInOtherWorktree({
+    current: refName.current,
+    worktreePath: refName.worktreePath,
+    currentWorktreePath: currentCwd ?? activeProjectCwd,
+  });
+  const baseBadge = refName.current
     ? gt({ context: "git ref badge, the checked-out branch" })`current`
     : hasSecondaryWorktree
       ? gt({ context: "git ref badge, checked out in another worktree" })`worktree`
@@ -238,6 +277,7 @@ export function BranchPickerRefItem({
         : refName.isDefault
           ? gt({ context: "git ref badge, the default branch" })`default`
           : null;
+  const badge = detachOnSelect ? (baseBadge ? `${baseBadge} · -d` : "-d") : baseBadge;
   return (
     <ComboboxItem
       disabled={disabled}

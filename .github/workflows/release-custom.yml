@@ -333,7 +333,7 @@ jobs:
           path: release
           merge-multiple: true
 
-      - name: Create or update GitHub Release
+      - name: Overwrite rolling GitHub Release (latest)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -342,12 +342,20 @@ jobs:
         run: |
           set -euo pipefail
           ls -lh release/
-          tag="v${VERSION}-${SHORT_SHA}"
+          tag="latest"
           title="T3 Code ${VERSION} (${SHORT_SHA})"
-          notes="Automated custom build for commit \`${GITHUB_SHA}\` on \`main\`."
+          notes="Automated custom build for commit \`${GITHUB_SHA}\` on \`main\` (overwrites previous \`latest\` release)."
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${tag}" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true >/dev/null
+            existing_assets="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            while IFS= read -r asset; do
+              [[ -n "$asset" ]] || continue
+              gh release delete-asset "$tag" "$asset" --yes --repo "$GITHUB_REPOSITORY"
+            done <<< "$existing_assets"
             gh release upload "$tag" release/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$tag" --latest --notes "$notes" --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --latest --title "$title" --notes "$notes" --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$tag" release/* \
               --repo "$GITHUB_REPOSITORY" \

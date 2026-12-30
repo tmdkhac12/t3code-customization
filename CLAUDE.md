@@ -3,7 +3,7 @@
 ## Custom Release Workflow (`main`)
 
 - When the user asks to push to `main`, push the branch normally to `origin main`. Do **not** commit binary installers into `release/` in git (`release/` is gitignored and GitHub rejects files > 100 MB).
-- Pushing to `main` automatically triggers [.github/workflows/release-custom.yml](.github/workflows/release-custom.yml), which builds all 3 installers in parallel on GitHub Actions and publishes them to **GitHub Releases** (tag `v<version>-<shortsha>`, marked `latest`):
+- Pushing to `main` automatically triggers [.github/workflows/release-custom.yml](.github/workflows/release-custom.yml), which builds all 3 installers in parallel on GitHub Actions and **overwrites the single rolling `latest` GitHub Release** (updating the `latest` tag, replacing all previous assets with the new 3 files):
   - Windows installer (`.exe`, x64 NSIS)
   - Linux package (`.deb`, x64)
   - Android package (`.apk`, arm64-v8a)

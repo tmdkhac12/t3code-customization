@@ -1582,12 +1582,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
+  const activePendingUserInput = pendingUserInputs[0] ?? null;
+  const isChoiceOnlyPendingQuestion =
+    activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const currentPendingQuestionKey =
+    activePendingUserInput && activePendingProgress?.activeQuestion
+      ? `${activePendingUserInput.requestId}:${activePendingProgress.activeQuestion.id}`
+      : null;
+  const isPendingQuestionCollapsed =
+    currentPendingQuestionKey !== null && collapsedPendingQuestionKey === currentPendingQuestionKey;
+  const pendingCardOwnsFooterActions =
+    showComposerTopDrawer && activePendingProgress !== null && !isPendingQuestionCollapsed;
+  const composerEditsPendingAnswer =
+    activePendingProgress !== null && !pendingCardOwnsFooterActions;
+  const composerEditorText = activePendingProgress
+    ? composerEditsPendingAnswer
+      ? activePendingProgress.customAnswer
+      : ""
+    : prompt;
   const slashCommandAtPromptStart =
     composerTrigger?.kind === "slash-command" &&
-    isTriggerAtPromptStart(
-      activePendingProgress ? activePendingProgress.customAnswer : prompt,
-      composerTrigger,
-    );
+    isTriggerAtPromptStart(composerEditorText, composerTrigger);
   const compactSlashCommandAvailable =
     composerTrigger?.kind === "slash-command" &&
     !compactThreadUnavailable &&
@@ -1621,8 +1637,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     slashCommandAtPromptStart,
     selectedProvider,
     selectedProviderSkills:
-      composerTrigger &&
-      (activePendingProgress?.customAnswer ?? prompt)[composerTrigger.rangeStart] === ":"
+      composerTrigger && composerEditorText[composerTrigger.rangeStart] === ":"
         ? selectedProviderSkills.filter(providerSkillHasFile)
         : selectedProviderSkills,
     selectedProviderSlashCommands,
@@ -1665,18 +1680,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   )
     ? "steer"
     : settings.followUpBehavior;
-  const activePendingUserInput = pendingUserInputs[0] ?? null;
-  const isChoiceOnlyPendingQuestion =
-    activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
-  const currentPendingQuestionKey =
-    activePendingUserInput && activePendingProgress?.activeQuestion
-      ? `${activePendingUserInput.requestId}:${activePendingProgress.activeQuestion.id}`
-      : null;
-  const isPendingQuestionCollapsed =
-    currentPendingQuestionKey !== null && collapsedPendingQuestionKey === currentPendingQuestionKey;
-  const pendingCardOwnsFooterActions =
-    showComposerTopDrawer && activePendingProgress !== null && !isPendingQuestionCollapsed;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
@@ -2004,10 +2007,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     questionId: string | null;
   } | null>(null);
 
+  const syncedPendingAnswer = activePendingProgress
+    ? composerEditsPendingAnswer
+      ? activePendingProgress.customAnswer
+      : ""
+    : undefined;
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the prompt ref and caret to the end when the pending question or its answer changes externally
   useEffect(() => {
-    const nextCustomAnswer = activePendingProgress?.customAnswer;
-    if (typeof nextCustomAnswer !== "string") {
+    if (typeof syncedPendingAnswer !== "string") {
       if (lastSyncedPendingInputRef.current !== null) {
         promptRef.current = prompt;
         const { cursor, trigger } = composerStateAtPromptEnd(prompt);
@@ -2023,7 +2031,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const questionChanged =
       lastSyncedPendingInputRef.current?.requestId !== nextRequestId ||
       lastSyncedPendingInputRef.current?.questionId !== nextQuestionId;
-    const textChangedExternally = promptRef.current !== nextCustomAnswer;
+    const textChangedExternally = promptRef.current !== syncedPendingAnswer;
 
     lastSyncedPendingInputRef.current = {
       requestId: nextRequestId,
@@ -2034,13 +2042,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
 
-    promptRef.current = nextCustomAnswer;
-    const { cursor, trigger } = composerStateAtPromptEnd(nextCustomAnswer, isLiteralPendingAnswer);
+    promptRef.current = syncedPendingAnswer;
+    const { cursor, trigger } = composerStateAtPromptEnd(
+      syncedPendingAnswer,
+      isLiteralPendingAnswer,
+    );
     setComposerCursor(cursor);
     resetComposerTrigger(trigger);
     setComposerHighlightedItemId(null);
   }, [
-    activePendingProgress?.customAnswer,
+    syncedPendingAnswer,
     activePendingProgress?.activeQuestion?.id,
     isLiteralPendingAnswer,
     activePendingUserInput?.requestId,
@@ -2057,9 +2068,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerHighlightedSearchKey(null);
     setComposerSubmissionError(null);
     setProviderInputSubmissionError(null);
-    const pendingAnswer = activePendingProgress?.customAnswer;
     const { cursor, trigger } = composerStateAtPromptEnd(
-      typeof pendingAnswer === "string" ? pendingAnswer : prompt,
+      typeof syncedPendingAnswer === "string" ? syncedPendingAnswer : prompt,
       isLiteralPendingAnswer,
     );
     setComposerCursor(cursor);
@@ -2141,6 +2151,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     textChanged: boolean,
     fromHistory = false,
   ) => {
+    if (pendingCardOwnsFooterActions) return;
     refreshWorkspaceSnapshotOnTyping();
     const updateTrigger = () => {
       if (textChanged) {
@@ -2325,7 +2336,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return false;
     }
-    const currentText = promptRef.current;
+    const activePendingQuestion = activePendingProgress?.activeQuestion;
+    const editsInlinePendingAnswer =
+      pendingCardOwnsFooterActions &&
+      activePendingQuestion !== undefined &&
+      activePendingQuestion !== null &&
+      activePendingUserInput !== null;
+    const currentText = editsInlinePendingAnswer
+      ? activePendingProgress.customAnswer
+      : promptRef.current;
     const safeStart = Math.max(0, Math.min(currentText.length, rangeStart));
     const safeEnd = Math.max(safeStart, Math.min(currentText.length, rangeEnd));
     if (
@@ -2334,7 +2353,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return false;
     }
-    const next = replaceTextRange(promptRef.current, rangeStart, rangeEnd, replacement);
+    const next = replaceTextRange(currentText, rangeStart, rangeEnd, replacement);
     const selection = options?.selectionAfterReplace;
     const nextCursor = collapseExpandedComposerCursor(
       next.text,
@@ -2344,6 +2363,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const nextExpandedCursor =
       selection?.start ??
       expandCollapsedComposerCursor(next.text, nextCursor, isLiteralPendingAnswer);
+    if (editsInlinePendingAnswer) {
+      onChangeActivePendingUserInputCustomAnswer(
+        activePendingQuestion.id,
+        next.text,
+        nextCursor,
+        nextExpandedCursor,
+        isLiteralPendingAnswer,
+      );
+      return true;
+    }
     if (selection) composerEditorRef.current?.requestSelectionRange(next.text, selection);
     if (options?.citationComment) {
       composerEditorRef.current?.requestCitationComment({
@@ -2360,7 +2389,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       prompt: next.text,
       expandedCursor: nextExpandedCursor,
     };
-    const activePendingQuestion = activePendingProgress?.activeQuestion;
     if (activePendingQuestion && activePendingUserInput) {
       onChangeActivePendingUserInputCustomAnswer(
         activePendingQuestion.id,
@@ -2377,7 +2405,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerTrigger(
       isLiteralPendingAnswer ? null : detectComposerTrigger(next.text, nextExpandedCursor),
     );
-    if (options?.focusEditorAfterReplace !== false) {
+    if (!pendingCardOwnsFooterActions && options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
         if (promptRef.current !== next.text) return;
         composerEditorRef.current?.focusAt(nextCursor);
@@ -2488,6 +2516,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     waitForSubmission: (signal) => pendingDraftWork.wait(attachmentTargetKey, signal),
     waitForDraft: (signal) => composerEditorRef.current?.waitForComposition(signal),
     readDraft: () => {
+      if (pendingCardOwnsFooterActions && activePendingProgress) {
+        const text = activePendingProgress.customAnswer;
+        return { text, selection: { start: text.length, end: text.length } };
+      }
       const snapshot = readComposerSnapshot();
       return {
         text: snapshot.value,
@@ -2498,6 +2530,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       };
     },
     commitDraft: (text, selection) => {
+      if (pendingCardOwnsFooterActions && activePendingProgress) {
+        applyPromptReplacement(0, activePendingProgress.customAnswer.length, text, {
+          expectedText: activePendingProgress.customAnswer,
+          selectionAfterReplace: selection,
+          focusEditorAfterReplace: false,
+        });
+        return;
+      }
       const snapshot = readComposerSnapshot();
       applyPromptReplacement(0, snapshot.value.length, text, {
         expectedText: snapshot.value,
@@ -5439,7 +5479,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
-                    value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
+                    value={composerEditorText}
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
@@ -5463,9 +5503,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         : activePendingProgress
                           ? isChoiceOnlyPendingQuestion
                             ? gt`Choose an option above`
-                            : activePendingProgress.activeQuestion?.options.length === 0
-                              ? gt`Type your answer`
-                              : gt`Type your own answer, or leave this blank to use the selected option`
+                            : pendingCardOwnsFooterActions
+                              ? gt`Answer the question above`
+                              : activePendingProgress.activeQuestion?.options.length === 0
+                                ? gt`Type your answer`
+                                : gt`Type your own answer, or leave this blank to use the selected option`
                           : projectSelectionRequired
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
@@ -5506,6 +5548,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     disabled={
                       projectSelectionRequired ||
                       isChoiceOnlyPendingQuestion ||
+                      pendingCardOwnsFooterActions ||
                       activePendingIsResponding ||
                       speechInput.freezesEditor
                     }

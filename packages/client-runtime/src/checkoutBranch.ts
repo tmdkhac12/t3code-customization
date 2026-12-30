@@ -1,5 +1,111 @@
-import type { VcsBranchStatus } from "@t3tools/contracts/git";
+import type { VcsBranchStatus, VcsRef } from "@t3tools/contracts/git";
 import { graphemeCutIndex } from "@t3tools/shared/String";
+
+export type BranchPickerGroup = "local" | "remote";
+
+export type GroupedBranchPickerRow =
+  | {
+      readonly kind: "header";
+      readonly id: `__group_header__:${BranchPickerGroup}`;
+      readonly group: BranchPickerGroup;
+      readonly showSeparator: boolean;
+    }
+  | {
+      readonly kind: "separator";
+      readonly id: "__separator__:trailing";
+    }
+  | {
+      readonly kind: "item";
+      readonly value: string;
+      readonly itemIndex: number;
+    };
+
+export function groupBranchRefs<T extends Pick<VcsRef, "isRemote">>(
+  refs: readonly T[],
+): { readonly local: readonly T[]; readonly remote: readonly T[] } {
+  const local: T[] = [];
+  const remote: T[] = [];
+  for (const ref of refs) {
+    if (ref.isRemote) {
+      remote.push(ref);
+    } else {
+      local.push(ref);
+    }
+  }
+  return { local, remote };
+}
+
+export function buildGroupedBranchPickerRows(input: {
+  readonly items: readonly string[];
+  readonly getItemGroup: (item: string) => BranchPickerGroup | null;
+}): {
+  readonly selectableItems: string[];
+  readonly rows: readonly GroupedBranchPickerRow[];
+  readonly itemIndexToRowIndex: readonly number[];
+} {
+  const leadingNonBranchItems: string[] = [];
+  const localItems: string[] = [];
+  const remoteItems: string[] = [];
+  const trailingNonBranchItems: string[] = [];
+  let seenBranch = false;
+
+  for (const item of input.items) {
+    const group = input.getItemGroup(item);
+    if (group === "local") {
+      seenBranch = true;
+      localItems.push(item);
+    } else if (group === "remote") {
+      seenBranch = true;
+      remoteItems.push(item);
+    } else if (seenBranch) {
+      trailingNonBranchItems.push(item);
+    } else {
+      leadingNonBranchItems.push(item);
+    }
+  }
+
+  const selectableItems: string[] = [];
+  const rows: GroupedBranchPickerRow[] = [];
+  const itemIndexToRowIndex: number[] = [];
+
+  const pushItem = (value: string) => {
+    const itemIndex = selectableItems.length;
+    selectableItems.push(value);
+    itemIndexToRowIndex.push(rows.length);
+    rows.push({ kind: "item", value, itemIndex });
+  };
+
+  for (const item of leadingNonBranchItems) pushItem(item);
+
+  if (localItems.length > 0) {
+    rows.push({
+      kind: "header",
+      id: "__group_header__:local",
+      group: "local",
+      showSeparator: leadingNonBranchItems.length > 0,
+    });
+    for (const item of localItems) pushItem(item);
+  }
+
+  if (remoteItems.length > 0) {
+    rows.push({
+      kind: "header",
+      id: "__group_header__:remote",
+      group: "remote",
+      showSeparator: leadingNonBranchItems.length > 0 || localItems.length > 0,
+    });
+    for (const item of remoteItems) pushItem(item);
+  }
+
+  if (trailingNonBranchItems.length > 0) {
+    if (selectableItems.length > 0) {
+      rows.push({ kind: "separator", id: "__separator__:trailing" });
+    }
+    for (const item of trailingNonBranchItems) pushItem(item);
+  }
+
+  return { selectableItems, rows, itemIndexToRowIndex };
+}
 
 /**
  * The branch a checkout is on, from its live VCS status: `null` on a detached HEAD.

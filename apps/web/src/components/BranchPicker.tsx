@@ -1,7 +1,13 @@
 import { useLegendListRef } from "~/hooks/useLegendListRef";
-import { isBranchInOtherWorktree } from "@t3tools/client-runtime/checkout-branch";
+import {
+  buildGroupedBranchPickerRows,
+  isBranchInOtherWorktree,
+  type BranchPickerGroup,
+  type GroupedBranchPickerRow,
+} from "@t3tools/client-runtime/checkout-branch";
 import type { VcsRef } from "@t3tools/contracts/git";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { CloudIcon } from "lucide-react";
 import { useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { T, useGT } from "gt-react";
 
@@ -41,6 +47,7 @@ export function BranchPicker({
   popupProps,
   renderItem,
   getItemType,
+  getItemGroup,
   children,
 }: {
   items: string[];
@@ -62,12 +69,22 @@ export function BranchPicker({
   popupProps: Omit<ComponentProps<typeof ComboboxPopup>, "children">;
   renderItem: (value: string, index: number) => ReactNode;
   getItemType?: ((value: string) => string) | undefined;
+  getItemGroup?: ((value: string) => BranchPickerGroup | null) | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
   const highlightedValueRef = useRef<string | null>(null);
   const startFromOriginSwitchId = useId();
   const detachSwitchId = useId();
+  const groupedItems = getItemGroup ? buildGroupedBranchPickerRows({ items, getItemGroup }) : null;
+  const groupedFiltered = getItemGroup
+    ? buildGroupedBranchPickerRows({ items: filteredItems, getItemGroup })
+    : null;
+  const orderedItems = groupedItems ? groupedItems.selectableItems : items;
+  const orderedFilteredItems = groupedFiltered ? groupedFiltered.selectableItems : filteredItems;
+  const rows: readonly GroupedBranchPickerRow[] = groupedFiltered
+    ? groupedFiltered.rows
+    : filteredItems.map((item, itemIndex) => ({ kind: "item", value: item, itemIndex }));
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) highlightedValueRef.current = null;
     onOpenChange(nextOpen);
@@ -92,8 +109,8 @@ export function BranchPicker({
 
   return (
     <Combobox
-      items={items}
-      filteredItems={filteredItems}
+      items={orderedItems}
+      filteredItems={orderedFilteredItems}
       autoHighlight
       virtualized
       onItemHighlighted={(value, eventDetails) => {
@@ -101,8 +118,11 @@ export function BranchPicker({
         if (!open || eventDetails.index < 0 || eventDetails.reason !== "keyboard") {
           return;
         }
+        const rowIndex = groupedFiltered
+          ? (groupedFiltered.itemIndexToRowIndex[eventDetails.index] ?? eventDetails.index)
+          : eventDetails.index;
         void branchListRef.current?.scrollIndexIntoView?.({
-          index: eventDetails.index,
+          index: rowIndex,
           animated: false,
         });
       }}
@@ -125,7 +145,8 @@ export function BranchPicker({
             if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
               return;
             const highlightedValue = highlightedValueRef.current;
-            if (highlightedValue === null || !filteredItems.includes(highlightedValue)) return;
+            if (highlightedValue === null || !orderedFilteredItems.includes(highlightedValue))
+              return;
             (
               event as typeof event & { preventBaseUIHandler?: () => void }
             ).preventBaseUIHandler?.();
@@ -141,13 +162,41 @@ export function BranchPicker({
           </ComboboxEmpty>
           <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden">
             <ComboboxListVirtualized className="flex size-full min-h-0 min-w-0 flex-col">
-              <LegendList<string>
+              <LegendList<GroupedBranchPickerRow>
                 ref={branchScrollRef}
-                data={filteredItems}
+                data={rows}
                 initialScrollOffset={0}
-                keyExtractor={(item) => item}
-                {...(getItemType ? { getItemType } : {})}
-                renderItem={({ item, index }) => renderItem(item, index)}
+                keyExtractor={(row) => (row.kind === "item" ? row.value : row.id)}
+                getItemType={(row) =>
+                  row.kind === "header"
+                    ? row.showSeparator
+                      ? "group-header-separated"
+                      : "group-header"
+                    : row.kind === "separator"
+                      ? "group-separator"
+                      : (getItemType?.(row.value) ?? "item")
+                }
+                renderItem={({ item: row }) => {
+                  if (row.kind === "header") {
+                    return (
+                      <div>
+                        {row.showSeparator ? (
+                          <div role="separator" className="mx-2 my-1 h-px bg-border" />
+                        ) : null}
+                        <div
+                          role="presentation"
+                          className="px-2 py-1.5 font-medium text-muted-foreground text-xs"
+                        >
+                          {row.group === "local" ? <T>Local Branches</T> : <T>Remote Branches</T>}
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (row.kind === "separator") {
+                    return <div role="separator" className="mx-2 my-1 h-px bg-border" />;
+                  }
+                  return renderItem(row.value, row.itemIndex);
+                }}
                 extraData={renderItem}
                 estimatedItemSize={28}
                 drawDistance={336}
@@ -273,7 +322,7 @@ export function BranchPickerRefItem({
     : hasSecondaryWorktree
       ? gt({ context: "git ref badge, checked out in another worktree" })`worktree`
       : refName.isRemote
-        ? gt({ context: "git ref badge, a remote branch" })`remote`
+        ? null
         : refName.isDefault
           ? gt({ context: "git ref badge, the default branch" })`default`
           : null;
@@ -289,7 +338,12 @@ export function BranchPickerRefItem({
       onContextMenu={onContextMenu}
     >
       <div className="flex w-full min-w-0 items-center justify-between gap-2">
-        <MiddleTruncate value={itemValue} className="flex-1" />
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {refName.isRemote ? (
+            <CloudIcon aria-hidden="true" className="size-3.5 shrink-0 text-warning-foreground" />
+          ) : null}
+          <MiddleTruncate value={itemValue} className="flex-1" />
+        </div>
         {badge && <span className="shrink-0 text-3xs text-muted-foreground/45">{badge}</span>}
       </div>
     </ComboboxItem>

@@ -25,9 +25,18 @@ vi.mock(import("../state/use-atom-command"), () => ({
   useAtomCommand: () => mocks.refreshLocalStatus,
 }));
 
-const REFS: VcsRef[] = ["develop", "main", "origin/main", "origin/feature/main-nav"].map(
-  (name) => ({ name, current: false, isDefault: false, worktreePath: null }),
-);
+const REFS: VcsRef[] = [
+  { name: "develop", current: false, isDefault: false, worktreePath: null, isRemote: false },
+  { name: "main", current: false, isDefault: false, worktreePath: null, isRemote: false },
+  { name: "origin/main", current: false, isDefault: false, worktreePath: null, isRemote: true },
+  {
+    name: "origin/feature/main-nav",
+    current: false,
+    isDefault: false,
+    worktreePath: null,
+    isRemote: true,
+  },
+];
 
 // Like the real hook, a pending query keeps showing the last answered query's refs.
 vi.mock(import("../state/queries"), async (original) => ({
@@ -87,12 +96,26 @@ describe("WorktreeBaseBranchPicker", () => {
     );
     await using screen = await render(picker());
     await userEvent.click(screen.getByRole("combobox"));
+    await expect.element(page.getByText("Local Branches", { exact: true })).toBeInTheDocument();
+    await expect.element(page.getByText("Remote Branches", { exact: true })).toBeInTheDocument();
     await expect.element(page.getByRole("option", { name: "develop" })).toBeInTheDocument();
+    await expect.element(page.getByRole("option", { name: "origin/main" })).toBeInTheDocument();
+    await expect
+      .element(page.getByRole("option", { name: "origin/main" }))
+      .not.toHaveTextContent("remote");
 
     await userEvent.type(page.getByPlaceholder("Search refs..."), "main");
     await screen.rerender(picker());
 
     await expect.element(page.getByRole("option", { name: "develop" })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("option", { name: "main", exact: true }))
+      .toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("option", { name: "origin/main", exact: true }))
+      .toHaveAttribute("data-highlighted");
+    await userEvent.keyboard("{ArrowUp}");
     await expect
       .element(page.getByRole("option", { name: "main", exact: true }))
       .toHaveAttribute("data-highlighted");

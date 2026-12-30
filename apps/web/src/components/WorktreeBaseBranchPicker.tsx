@@ -143,6 +143,10 @@ export function WorktreeBaseBranchPicker({
       isLoadingRefs={branches.isLoadingFirstPage}
       originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
       popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
+      getItemGroup={(name) => {
+        const branch = branchByName.get(name);
+        return branch ? (branch.isRemote ? "remote" : "local") : null;
+      }}
       renderItem={(name, index) => {
         const branch = branchByName.get(name);
         return branch ? (

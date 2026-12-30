@@ -1068,6 +1068,10 @@ export function BranchToolbarBranchSelector({
             ? "create-branch"
             : "branch"
       }
+      getItemGroup={(item) => {
+        const ref = branchByName.get(item);
+        return ref ? (ref.isRemote ? "remote" : "local") : null;
+      }}
       originControl={
         isSelectingWorktreeBase
           ? { checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }

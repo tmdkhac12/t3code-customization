@@ -1,4 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { groupBranchRefs } from "@t3tools/client-runtime/checkout-branch";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -494,6 +495,21 @@ export function NewTaskRepositoriesPickerRouteScreen() {
   );
 }
 
+type BranchPickerListRow =
+  | {
+      readonly kind: "header";
+      readonly id: string;
+      readonly label: string;
+      readonly hasPreviousGroup: boolean;
+    }
+  | {
+      readonly kind: "branch";
+      readonly id: string;
+      readonly branch: VcsRef;
+      readonly isFirst: boolean;
+      readonly isLast: boolean;
+    };
+
 export function BranchPickerScreen(props: {
   readonly title: string;
   readonly project: EnvironmentProject | null;
@@ -543,18 +559,82 @@ export function BranchPickerScreen(props: {
     paddingTop: 16,
   };
 
-  const renderBranch = ({ item, index }: { readonly item: VcsRef; readonly index: number }) => (
-    <SelectionRow
-      icon="arrow.triangle.branch"
-      disabled={props.selectionDisabled ?? false}
-      isFirst={index === 0}
-      isLast={index === props.branches.length - 1}
-      onPress={() => props.onSelect(item)}
-      selected={selectedBranchName === item.name}
-      subtitle={branchBadgeLabel({ branch: item, project: props.project }, m)?.toUpperCase()}
-      title={item.name}
-    />
-  );
+  const { local: localBranches, remote: remoteBranches } = groupBranchRefs(props.branches);
+  const branchRows: BranchPickerListRow[] = [];
+  if (localBranches.length > 0) {
+    branchRows.push({
+      kind: "header",
+      id: "__group_header__:local",
+      label: gt`Local Branches`,
+      hasPreviousGroup: false,
+    });
+    for (let index = 0; index < localBranches.length; index += 1) {
+      const branch = localBranches[index]!;
+      branchRows.push({
+        kind: "branch",
+        id: `${branch.remoteName ?? "local"}:${branch.name}:${branch.worktreePath ?? ""}`,
+        branch,
+        isFirst: index === 0,
+        isLast: index === localBranches.length - 1,
+      });
+    }
+  }
+  if (remoteBranches.length > 0) {
+    branchRows.push({
+      kind: "header",
+      id: "__group_header__:remote",
+      label: gt`Remote Branches`,
+      hasPreviousGroup: localBranches.length > 0,
+    });
+    for (let index = 0; index < remoteBranches.length; index += 1) {
+      const branch = remoteBranches[index]!;
+      branchRows.push({
+        kind: "branch",
+        id: `${branch.remoteName ?? "remote"}:${branch.name}:${branch.worktreePath ?? ""}`,
+        branch,
+        isFirst: index === 0,
+        isLast: index === remoteBranches.length - 1,
+      });
+    }
+  }
+
+  const renderBranch = ({ item }: { readonly item: BranchPickerListRow }) => {
+    if (item.kind === "header") {
+      return (
+        <Text
+          className={cn(
+            "px-1 pb-2 text-xs font-t3-bold text-foreground-muted",
+            item.hasPreviousGroup && "pt-5",
+          )}
+        >
+          {item.label}
+        </Text>
+      );
+    }
+    const { branch } = item;
+    const hideRemoteBadge =
+      branch.isRemote &&
+      !branch.current &&
+      !(branch.worktreePath && branch.worktreePath !== props.project?.workspaceRoot);
+    const subtitle = hideRemoteBadge
+      ? branch.isDefault
+        ? gt({ context: "branch badge, the repository default branch" })`default`.toUpperCase()
+        : undefined
+      : branchBadgeLabel({ branch, project: props.project }, m)?.toUpperCase();
+    return (
+      <SelectionRow
+        icon={branch.isRemote ? "cloud" : "arrow.triangle.branch"}
+        {...(branch.isRemote ? { iconTintColorClassName: "accent-warning-foreground" } : {})}
+        disabled={props.selectionDisabled ?? false}
+        isFirst={item.isFirst}
+        isLast={item.isLast}
+        onPress={() => props.onSelect(branch)}
+        selected={selectedBranchName === branch.name}
+        subtitle={subtitle}
+        title={branch.name}
+      />
+    );
+  };
 
   const branchListHeader = props.worktree ? (
     <View
@@ -613,12 +693,11 @@ export function BranchPickerScreen(props: {
         className="flex-1 bg-sheet android:bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={branchListContentStyle}
-        data={props.branches}
+        data={branchRows}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         keyboardShouldPersistTaps="handled"
-        keyExtractor={(branch) =>
-          `${branch.remoteName ?? "local"}:${branch.name}:${branch.worktreePath ?? ""}`
-        }
+        keyExtractor={(row) => row.id}
+        getItemType={(row) => (row.kind === "header" ? "group-header" : "branch")}
         ListHeaderComponent={branchListHeader}
         ListFooterComponent={
           props.refreshing ? (

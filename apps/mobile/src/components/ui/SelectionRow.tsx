@@ -9,6 +9,7 @@ import { NavigationRow } from "./NavigationRow";
 /** A picker row in a grouped list; the first and last rows round the group's corners. */
 export function SelectionRow(props: {
   readonly icon?: AppSymbolName;
+  readonly iconTintColorClassName?: string;
   /** Drawn where the icon goes, for marks a symbol can't express (a label's color dot). */
   readonly leading?: ReactNode;
   readonly onPress: () => void;
@@ -30,7 +31,11 @@ export function SelectionRow(props: {
         subtitle={props.subtitle}
         leading={
           props.icon ? (
-            <SymbolView name={props.icon} size={24} tintColorClassName="accent-icon-muted" />
+            <SymbolView
+              name={props.icon}
+              size={24}
+              tintColorClassName={props.iconTintColorClassName ?? "accent-icon-muted"}
+            />
           ) : (
             props.leading
           )
@@ -62,7 +67,7 @@ export function SelectionRow(props: {
           <SymbolView
             name={props.icon}
             size={17}
-            tintColorClassName="accent-icon-muted"
+            tintColorClassName={props.iconTintColorClassName ?? "accent-icon-muted"}
             type="monochrome"
           />
         ) : (

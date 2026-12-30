@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { groupBranchRefs } from "@t3tools/client-runtime/checkout-branch";
 import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -44,9 +45,6 @@ function branchBadge(
   }
   if (branch.worktreePath && branch.worktreePath !== project?.workspaceRoot) {
     return m(msg({ context: "branch badge, checked out in another worktree" })`worktree`);
-  }
-  if (branch.isRemote) {
-    return m(msg({ context: "branch badge, a remote-tracking branch" })`remote`);
   }
   if (branch.isDefault) {
     return m(msg({ context: "branch badge, the repository default branch" })`default`);
@@ -136,7 +134,11 @@ function BranchRow(props: {
         paddingBottom: 12,
       }}
     >
-      <Icon name="arrow.triangle.branch" size={17} color={theme.iconMuted} />
+      <Icon
+        name={props.branch.isRemote ? "cloud" : "arrow.triangle.branch"}
+        size={17}
+        color={props.branch.isRemote ? theme.warningForeground : theme.iconMuted}
+      />
       <View layout={{ flex: 1 }}>
         <Text
           fontSize={16}
@@ -236,6 +238,56 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   };
 
   const branches = pages.branches;
+  const { local: localBranches, remote: remoteBranches } = groupBranchRefs(branches);
+  const renderBranchGroup = (
+    groupBranches: readonly VcsRef[],
+    groupKey: "local" | "remote",
+    title: string,
+    hasPreviousGroup: boolean,
+  ) => {
+    if (groupBranches.length === 0) return null;
+    return [
+      <Text
+        key={`header:${groupKey}`}
+        fontSize={13}
+        fontWeight="medium"
+        color={theme.muted}
+        layout={{
+          paddingLeft: 20,
+          paddingRight: 20,
+          paddingTop: hasPreviousGroup ? 8 : 0,
+          paddingBottom: 6,
+        }}
+      >
+        {title}
+      </Text>,
+      ...groupBranches.map((branch, index) => {
+        // The outbox starts a checkout in the project folder, so another worktree's branch waits.
+        const elsewhere =
+          !worktree &&
+          branch.worktreePath !== null &&
+          branch.worktreePath !== project?.workspaceRoot;
+        return (
+          <BranchRow
+            key={`${branch.remoteName ?? groupKey}:${branch.name}`}
+            branch={branch}
+            first={index === 0}
+            last={index === groupBranches.length - 1}
+            subtitle={
+              switching === branch.name
+                ? m(msg("Switching…"))
+                : elsewhere
+                  ? m(msg("Checked out in another worktree"))
+                  : branchBadge(branch, project, m)?.toUpperCase()
+            }
+            selected={branch.name === selected}
+            disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
+            onPress={() => void select(branch)}
+          />
+        );
+      }),
+    ];
+  };
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -305,31 +357,13 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
           />
         ) : null}
         {/* One List cell per branch, so a long ref list only mounts the rows on screen. */}
-        {branches.map((branch, index) => {
-          // The outbox starts a checkout in the project folder, so another worktree's branch waits.
-          const elsewhere =
-            !worktree &&
-            branch.worktreePath !== null &&
-            branch.worktreePath !== project?.workspaceRoot;
-          return (
-            <BranchRow
-              key={`${branch.remoteName ?? "local"}:${branch.name}`}
-              branch={branch}
-              first={index === 0}
-              last={index === branches.length - 1}
-              subtitle={
-                switching === branch.name
-                  ? m(msg("Switching…"))
-                  : elsewhere
-                    ? m(msg("Checked out in another worktree"))
-                    : branchBadge(branch, project, m)?.toUpperCase()
-              }
-              selected={branch.name === selected}
-              disabled={switching !== null || elsewhere || (!worktree && !canSwitch)}
-              onPress={() => void select(branch)}
-            />
-          );
-        })}
+        {renderBranchGroup(localBranches, "local", m(msg("Local Branches")), false)}
+        {renderBranchGroup(
+          remoteBranches,
+          "remote",
+          m(msg("Remote Branches")),
+          localBranches.length > 0,
+        )}
         {pages.loadMore === null ? null : (
           <MoreRow key={`more:${branches.length}`} onLoad={pages.loadMore} />
         )}

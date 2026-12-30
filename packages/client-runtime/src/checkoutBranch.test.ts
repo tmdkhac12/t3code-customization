@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildGroupedBranchPickerRows,
+  groupBranchRefs,
   isBranchInOtherWorktree,
   resolveCheckoutBranch,
   shouldDetachBranchCheckout,
@@ -45,5 +47,110 @@ describe("shouldDetachBranchCheckout", () => {
     if (!("detach" in input)) {
       expect(isBranchInOtherWorktree(input)).toBe(expected);
     }
+  });
+});
+
+describe("groupBranchRefs", () => {
+  it("partitions local and remote refs while preserving relative order", () => {
+    const refs = [
+      { name: "main", isRemote: false },
+      { name: "origin/main", isRemote: true },
+      { name: "develop" },
+      { name: "origin/develop", isRemote: true },
+    ];
+    expect(groupBranchRefs(refs)).toEqual({
+      local: [{ name: "main", isRemote: false }, { name: "develop" }],
+      remote: [
+        { name: "origin/main", isRemote: true },
+        { name: "origin/develop", isRemote: true },
+      ],
+    });
+  });
+
+  it("handles empty lists", () => {
+    expect(groupBranchRefs([])).toEqual({ local: [], remote: [] });
+  });
+});
+
+describe("buildGroupedBranchPickerRows", () => {
+  const classify = (item: string) => {
+    if (item.startsWith("__")) return null;
+    return item.startsWith("origin/") ? "remote" : "local";
+  };
+
+  it("groups mixed local and remote branches with headers and index mapping", () => {
+    const result = buildGroupedBranchPickerRows({
+      items: ["develop", "origin/main", "main", "origin/develop"],
+      getItemGroup: classify,
+    });
+    expect(result.selectableItems).toEqual(["develop", "main", "origin/main", "origin/develop"]);
+    expect(result.rows).toEqual([
+      { kind: "header", id: "__group_header__:local", group: "local", showSeparator: false },
+      { kind: "item", value: "develop", itemIndex: 0 },
+      { kind: "item", value: "main", itemIndex: 1 },
+      { kind: "header", id: "__group_header__:remote", group: "remote", showSeparator: true },
+      { kind: "item", value: "origin/main", itemIndex: 2 },
+      { kind: "item", value: "origin/develop", itemIndex: 3 },
+    ]);
+    expect(result.itemIndexToRowIndex).toEqual([1, 2, 4, 5]);
+  });
+
+  it("handles local-only branches without a remote header or separator", () => {
+    const result = buildGroupedBranchPickerRows({
+      items: ["develop", "main"],
+      getItemGroup: classify,
+    });
+    expect(result.selectableItems).toEqual(["develop", "main"]);
+    expect(result.rows).toEqual([
+      { kind: "header", id: "__group_header__:local", group: "local", showSeparator: false },
+      { kind: "item", value: "develop", itemIndex: 0 },
+      { kind: "item", value: "main", itemIndex: 1 },
+    ]);
+    expect(result.itemIndexToRowIndex).toEqual([1, 2]);
+  });
+
+  it("handles remote-only branches without a leading separator", () => {
+    const result = buildGroupedBranchPickerRows({
+      items: ["origin/main", "origin/develop"],
+      getItemGroup: classify,
+    });
+    expect(result.selectableItems).toEqual(["origin/main", "origin/develop"]);
+    expect(result.rows).toEqual([
+      { kind: "header", id: "__group_header__:remote", group: "remote", showSeparator: false },
+      { kind: "item", value: "origin/main", itemIndex: 0 },
+      { kind: "item", value: "origin/develop", itemIndex: 1 },
+    ]);
+    expect(result.itemIndexToRowIndex).toEqual([1, 2]);
+  });
+
+  it("keeps leading and trailing special items around grouped branches", () => {
+    const result = buildGroupedBranchPickerRows({
+      items: ["__checkout_pr__:42", "origin/main", "main", "__create_ref__:feat"],
+      getItemGroup: classify,
+    });
+    expect(result.selectableItems).toEqual([
+      "__checkout_pr__:42",
+      "main",
+      "origin/main",
+      "__create_ref__:feat",
+    ]);
+    expect(result.rows).toEqual([
+      { kind: "item", value: "__checkout_pr__:42", itemIndex: 0 },
+      { kind: "header", id: "__group_header__:local", group: "local", showSeparator: true },
+      { kind: "item", value: "main", itemIndex: 1 },
+      { kind: "header", id: "__group_header__:remote", group: "remote", showSeparator: true },
+      { kind: "item", value: "origin/main", itemIndex: 2 },
+      { kind: "separator", id: "__separator__:trailing" },
+      { kind: "item", value: "__create_ref__:feat", itemIndex: 3 },
+    ]);
+    expect(result.itemIndexToRowIndex).toEqual([0, 2, 4, 6]);
+  });
+
+  it("handles empty lists", () => {
+    expect(buildGroupedBranchPickerRows({ items: [], getItemGroup: classify })).toEqual({
+      selectableItems: [],
+      rows: [],
+      itemIndexToRowIndex: [],
+    });
   });
 });

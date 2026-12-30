@@ -6,7 +6,6 @@ import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
-import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -40,7 +39,10 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
-import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
+import {
+  ANTIGRAVITY_PLUGIN_MANIFEST_PATHS,
+  discoverAntigravityPluginDirectories,
+} from "../Drivers/AntigravitySkills.ts";
 import {
   antigravityModelOptions,
   antigravityServesT3Code,
@@ -658,17 +660,22 @@ export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileM
     const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
     const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs.readDirectoryEntries(pluginsDirectory).pipe(
-      Effect.map(directoryCandidateNames),
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    );
+    const plugins = yield* discoverAntigravityPluginDirectories({
+      directDirectories: [pluginsDirectory],
+      configFiles: [
+        {
+          configPath: path.join(configDirectory, "plugins.json"),
+          baseDir: configDirectory,
+          home: undefined,
+        },
+      ],
+    }).pipe(Effect.orElseSucceed(() => []));
     if (plugins.length === 0) return names;
     const preferences = yield* fs
       .readFileString(path.join(configDirectory, "config.json"))
       .pipe(Effect.flatMap(decodeAntigravityPluginPreferences), Effect.option);
     const pluginPreferences = Option.isSome(preferences) ? preferences.value.plugins : undefined;
-    for (const plugin of plugins.toSorted()) {
-      const pluginDirectory = path.join(pluginsDirectory, plugin);
+    for (const { name: plugin, directory: pluginDirectory } of plugins) {
       if (
         !(yield* isAntigravityPluginLoaded(pluginDirectory, pluginPreferences?.[plugin]?.enabled))
       ) {

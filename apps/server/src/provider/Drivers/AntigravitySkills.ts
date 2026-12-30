@@ -36,6 +36,11 @@ export function antigravityUserSkillDirectories(
   ];
 }
 
+/** Global ~/.gemini plugins directory. */
+export function antigravityUserPluginsDirectory(path: Path.Path, geminiHome: string): string {
+  return path.join(geminiHome, "config", "plugins");
+}
+
 /** Scope of the skills agy bundles. agy activates only some of them, and lists those as commands. */
 export const ANTIGRAVITY_BUILTIN_SKILL_SCOPE = "system";
 
@@ -284,6 +289,173 @@ function resolveSkillsConfigPath(
   }
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
+
+export interface AntigravityDiscoveredPluginDirectory {
+  readonly name: string;
+  readonly directory: string;
+}
+
+/**
+ * Discovers candidate plugin directories from a direct plugins folder plus plugins.json manifests
+ * (with inherits/entries/filters), preserving priority order and deduplicating by resolved path.
+ */
+export const discoverAntigravityPluginDirectories = Effect.fn(
+  "discoverAntigravityPluginDirectories",
+)(function* (input: {
+  readonly directDirectories: ReadonlyArray<string>;
+  readonly configFiles: ReadonlyArray<{
+    readonly configPath: string;
+    readonly baseDir: string;
+    readonly home: string | undefined;
+  }>;
+}): Effect.fn.Return<
+  ReadonlyArray<AntigravityDiscoveredPluginDirectory>,
+  AntigravitySkillsProbeError,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const budget: ScanBudget = {
+    remainingBytes: MAX_SCAN_BYTES,
+    remainingEntries: MAX_SCAN_ENTRIES,
+  };
+  const discovered: Array<AntigravityDiscoveredPluginDirectory> = [];
+  const seenPluginDirectories = new Set<string>();
+  const scannedRootDirectories = new Set<string>();
+
+  const hasPluginManifest = Effect.fn("hasAntigravityPluginManifest")(function* (
+    directory: string,
+  ) {
+    for (const segments of ANTIGRAVITY_PLUGIN_MANIFEST_PATHS) {
+      const manifestPath = path.join(directory, ...segments);
+      const info = yield* readIfPresent(fileSystem.stat(manifestPath), manifestPath);
+      if (info?.type === "File") return true;
+    }
+    return false;
+  });
+
+  const addPluginDirectory = (name: string, directory: string) => {
+    const resolved = path.resolve(directory);
+    if (seenPluginDirectories.has(resolved)) return;
+    seenPluginDirectories.add(resolved);
+    discovered.push({ name, directory: resolved });
+  };
+
+  const scanPluginsRoot = Effect.fn("scanAntigravityPluginsRoot")(function* (
+    directory: string,
+    filter: SkillEntryFilter,
+    allowDirectPlugin: boolean,
+  ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
+    const resolvedDirectory = path.resolve(directory);
+    const info = yield* readIfPresent(fileSystem.stat(resolvedDirectory), resolvedDirectory);
+    if (info?.type !== "Directory") return;
+    if (
+      filter.includeGroups.length === 0 &&
+      filter.excludeNames.length === 0 &&
+      scannedRootDirectories.has(resolvedDirectory)
+    ) {
+      return;
+    }
+    if (allowDirectPlugin && (yield* hasPluginManifest(resolvedDirectory))) {
+      const name = path.basename(resolvedDirectory);
+      if (matchesSkillFilter(name, filter)) {
+        addPluginDirectory(name, resolvedDirectory);
+      }
+      return;
+    }
+    if (filter.includeGroups.length === 0 && filter.excludeNames.length === 0) {
+      scannedRootDirectories.add(resolvedDirectory);
+    }
+    const entries = yield* readIfPresent(
+      fileSystem.readDirectoryEntries(resolvedDirectory),
+      resolvedDirectory,
+    );
+    if (entries === undefined) return;
+    if (entries.length > budget.remainingEntries) {
+      return yield* new AntigravitySkillsProbeError({
+        reason: "scan-budget-exhausted",
+        path: resolvedDirectory,
+      });
+    }
+    budget.remainingEntries -= entries.length;
+    for (const { name, type } of entries.toSorted(compareEntryNames)) {
+      if (!matchesSkillFilter(name, filter)) continue;
+      const pluginDirectory = path.join(resolvedDirectory, name);
+      const pluginType = yield* readIfPresent(
+        resolveEntryType(fileSystem, pluginDirectory, type),
+        pluginDirectory,
+      );
+      if (pluginType !== "Directory") continue;
+      addPluginDirectory(name, pluginDirectory);
+    }
+  });
+
+  const scanPluginsConfig = Effect.fn("scanAntigravityPluginsConfig")(function* (
+    configPath: string,
+    baseDir: string,
+    home: string | undefined,
+    filter: SkillEntryFilter,
+    visitedConfigs: ReadonlySet<string>,
+    depth: number,
+  ): Effect.fn.Return<void, AntigravitySkillsProbeError, FileSystem.FileSystem> {
+    if (depth > MAX_INHERIT_DEPTH) return;
+    const resolvedConfigPath = path.resolve(configPath);
+    if (visitedConfigs.has(resolvedConfigPath)) return;
+    const configInfo = yield* readIfPresent(
+      fileSystem.stat(resolvedConfigPath),
+      resolvedConfigPath,
+    );
+    if (configInfo?.type !== "File") return;
+    const byteLimit = Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
+    if (configInfo.size > BigInt(byteLimit)) {
+      return yield* new AntigravitySkillsProbeError({
+        reason: "scan-budget-exhausted",
+        path: resolvedConfigPath,
+      });
+    }
+    const raw = yield* readIfPresent(
+      fileSystem.readFileString(resolvedConfigPath),
+      resolvedConfigPath,
+    );
+    if (raw === undefined) return;
+    budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
+    const parsed = decodeSkillsConfig(raw);
+    if (parsed._tag === "None") return;
+
+    const nextVisited = new Set(visitedConfigs);
+    nextVisited.add(resolvedConfigPath);
+    for (const inherited of parsed.value.inherits ?? []) {
+      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, home);
+      yield* scanPluginsConfig(
+        inheritedPath,
+        path.dirname(inheritedPath),
+        home,
+        narrowSkillFilter(filter, inherited),
+        nextVisited,
+        depth + 1,
+      );
+    }
+    for (const entry of parsed.value.entries ?? []) {
+      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, home);
+      yield* scanPluginsRoot(entryDirectory, narrowSkillFilter(filter, entry), true);
+    }
+  });
+
+  for (const directory of input.directDirectories) {
+    yield* scanPluginsRoot(directory, EMPTY_SKILL_FILTER, false);
+  }
+  for (const config of input.configFiles) {
+    yield* scanPluginsConfig(
+      config.configPath,
+      config.baseDir,
+      config.home,
+      EMPTY_SKILL_FILTER,
+      new Set(),
+      0,
+    );
+  }
+  return discovered;
+});
 
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
@@ -563,35 +735,51 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     return undefined;
   });
 
-  const pluginsDirectory = path.join(input.profileDirectory, "config", "plugins");
-  const plugins = yield* readIfPresent(
-    fileSystem.readDirectoryEntries(pluginsDirectory),
-    pluginsDirectory,
+  const readPluginPreferencesFromFile = Effect.fn("readAntigravityPluginPreferencesFile")(
+    function* (configPath: string) {
+      const configInfo = yield* readIfPresent(fileSystem.stat(configPath), configPath);
+      if (configInfo?.type !== "File") return undefined;
+      if (configInfo.size > BigInt(MAX_SKILL_BYTES)) {
+        return yield* new AntigravitySkillsProbeError({
+          reason: "scan-budget-exhausted",
+          path: configPath,
+        });
+      }
+      const config = yield* readIfPresent(fileSystem.readFileString(configPath), configPath);
+      if (config === undefined) return undefined;
+      const preferences = decodePluginPreferences(config);
+      return preferences._tag === "Some" ? preferences.value.plugins : undefined;
+    },
   );
-  if (plugins !== undefined && plugins.length > 0) {
-    const configPath = path.join(input.profileDirectory, "config", "config.json");
-    const configInfo = yield* readIfPresent(fileSystem.stat(configPath), configPath);
-    if (configInfo?.type === "File" && configInfo.size > BigInt(MAX_SKILL_BYTES)) {
-      return yield* new AntigravitySkillsProbeError({
-        reason: "scan-budget-exhausted",
-        path: configPath,
-      });
-    }
-    const config =
-      configInfo?.type === "File"
-        ? yield* readIfPresent(fileSystem.readFileString(configPath), configPath)
-        : undefined;
-    const preferences = config === undefined ? undefined : decodePluginPreferences(config);
-    const pluginPreferences = preferences?._tag === "Some" ? preferences.value.plugins : undefined;
-    for (const { name: plugin, type } of plugins.toSorted(compareEntryNames)) {
-      const enabled = pluginPreferences?.[plugin]?.enabled;
+
+  const discoveredPlugins = yield* discoverAntigravityPluginDirectories({
+    directDirectories: [
+      antigravityUserPluginsDirectory(path, input.profileDirectory),
+      antigravityUserPluginsDirectory(path, path.join(input.userHome, ".gemini")),
+    ],
+    configFiles: [
+      {
+        configPath: path.join(input.profileDirectory, "config", "plugins.json"),
+        baseDir: path.join(input.profileDirectory, "config"),
+        home: input.expandsHome ? input.userHome : undefined,
+      },
+      {
+        configPath: path.join(input.userHome, ".gemini", "config", "plugins.json"),
+        baseDir: path.join(input.userHome, ".gemini", "config"),
+        home: input.expandsHome ? input.userHome : undefined,
+      },
+    ],
+  });
+  if (discoveredPlugins.length > 0) {
+    const profilePreferences = yield* readPluginPreferencesFromFile(
+      path.join(input.profileDirectory, "config", "config.json"),
+    );
+    const userPreferences = yield* readPluginPreferencesFromFile(
+      path.join(input.userHome, ".gemini", "config", "config.json"),
+    );
+    for (const { name: plugin, directory: pluginDirectory } of discoveredPlugins) {
+      const enabled = profilePreferences?.[plugin]?.enabled ?? userPreferences?.[plugin]?.enabled;
       if (enabled === false) continue;
-      const pluginDirectory = path.join(pluginsDirectory, plugin);
-      const pluginType = yield* readIfPresent(
-        resolveEntryType(fileSystem, pluginDirectory, type),
-        pluginDirectory,
-      );
-      if (pluginType !== "Directory") continue;
       const manifestSkillPaths = yield* readPluginSkillPaths(pluginDirectory, enabled);
       if (manifestSkillPaths === undefined) continue;
       yield* scanDirectory(

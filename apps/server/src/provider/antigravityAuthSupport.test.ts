@@ -785,4 +785,72 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
     }),
   );
+
+  it.effect(
+    "references global plugins from a generated config/plugins.json and syncs explicit plugin preferences",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const userPluginsDir = path.join(userHome, ".gemini", "config", "plugins");
+        const userPluginsJson = path.join(userHome, ".gemini", "config", "plugins.json");
+        const userConfigJson = path.join(userHome, ".gemini", "config", "config.json");
+        const profilePluginsJson = path.join(profileDirectory, "config", "plugins.json");
+        const profileConfigJson = path.join(profileDirectory, "config", "config.json");
+
+        yield* fs.makeDirectory(path.join(userPluginsDir, "migrated-settings"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(
+          path.join(userPluginsDir, "migrated-settings", "plugin.json"),
+          JSON.stringify({ name: "migrated-settings" }),
+        );
+        yield* fs.makeDirectory(path.join(profileDirectory, "config"), { recursive: true });
+        yield* fs.writeFileString(
+          profileConfigJson,
+          JSON.stringify({ plugins: { swarm: { enabled: true } } }),
+        );
+        yield* fs.writeFileString(
+          userConfigJson,
+          JSON.stringify({
+            plugins: {
+              gdrive: { installedFrom: { id: "official/gdrive" } },
+              disabledOne: { enabled: false },
+            },
+            userSettings: { themeMode: "THEME_MODE_DARK" },
+          }),
+        );
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(decodeJson(yield* fs.readFileString(profilePluginsJson))).toEqual({
+          entries: [{ path: userPluginsDir }],
+        });
+        expect(decodeJson(yield* fs.readFileString(profileConfigJson))).toEqual({
+          plugins: {
+            swarm: { enabled: true },
+            disabledOne: { enabled: false },
+          },
+        });
+
+        yield* fs.writeFileString(userPluginsJson, '{"entries":[]}');
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(decodeJson(yield* fs.readFileString(profilePluginsJson))).toEqual({
+          inherits: [{ path: userPluginsJson }],
+          entries: [{ path: userPluginsDir }],
+        });
+
+        const customPluginsJson = '{"entries":[{"path":"/custom-plugins"}]}\n';
+        yield* fs.writeFileString(profilePluginsJson, customPluginsJson);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(profilePluginsJson)).toBe(customPluginsJson);
+
+        yield* fs.remove(profilePluginsJson);
+        yield* fs.remove(path.join(userHome, ".gemini"), { recursive: true });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.exists(profilePluginsJson)).toBe(false);
+      }),
+  );
 });

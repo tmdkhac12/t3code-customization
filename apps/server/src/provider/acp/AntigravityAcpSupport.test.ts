@@ -666,6 +666,33 @@ describe("readAntigravityProfileMcpNames", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("discovers plugin MCP servers referenced via config/plugins.json", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const profile = path.join(root, "profile");
+      const globalPlugins = path.join(root, "global-plugins");
+      const gdriveDir = path.join(globalPlugins, "gdrive");
+      yield* fs.makeDirectory(gdriveDir, { recursive: true });
+      yield* fs.makeDirectory(path.join(profile, "config"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(gdriveDir, "plugin.json"),
+        JSON.stringify({ name: "gdrive" }),
+      );
+      yield* fs.writeFileString(
+        path.join(gdriveDir, "mcp_config.json"),
+        JSON.stringify({ mcpServers: { docs: { command: "x" } } }),
+      );
+      yield* fs.writeFileString(
+        path.join(profile, "config", "plugins.json"),
+        JSON.stringify({ entries: [{ path: globalPlugins }] }),
+      );
+
+      expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["gdrive_docs"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "leaves out of every session a server the profile's mcp_config.json already loads",
     () =>

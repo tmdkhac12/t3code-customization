@@ -588,4 +588,76 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         assert.equal(dirReads.get(path.resolve(extraSkills)), 1);
       }),
   );
+
+  it.effect(
+    "discovers skills from global plugins and plugins.json while respecting global disabled preferences",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const globalPluginsDir = path.join(input.userHome, ".gemini", "config", "plugins");
+        const extraPluginsDir = path.join(input.userHome, "extra-plugins");
+        const migratedSkillPath = yield* writeSkill(
+          path.join(globalPluginsDir, "migrated-settings", "skills", "plan-feature"),
+          "---\nname: plan-feature\ndescription: Plan a feature.\n---\n",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(globalPluginsDir, "migrated-settings", "plugin.json"),
+          JSON.stringify({ name: "migrated-settings" }),
+        );
+        yield* writeSkill(
+          path.join(globalPluginsDir, "muted", "skills", "muted-skill"),
+          "---\nname: muted-skill\n---\n",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(globalPluginsDir, "muted", "plugin.json"),
+          JSON.stringify({ name: "muted" }),
+        );
+        const extraSkillPath = yield* writeSkill(
+          path.join(extraPluginsDir, "team-kit", "skills", "deploy"),
+          "---\nname: deploy\n---\n",
+        );
+        yield* fileSystem.writeFileString(
+          path.join(extraPluginsDir, "team-kit", "plugin.json"),
+          JSON.stringify({ name: "team-kit" }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(input.userHome, ".gemini", "config", "config.json"),
+          JSON.stringify({ plugins: { muted: { enabled: false } } }),
+        );
+        yield* fileSystem.writeFileString(
+          path.join(input.userHome, ".gemini", "config", "plugins.json"),
+          JSON.stringify({ entries: [{ path: extraPluginsDir }] }),
+        );
+        yield* fileSystem.makeDirectory(path.join(input.profileDirectory, "config"), {
+          recursive: true,
+        });
+        yield* fileSystem.writeFileString(
+          path.join(input.profileDirectory, "config", "plugins.json"),
+          JSON.stringify({
+            inherits: [{ path: path.join(input.userHome, ".gemini", "config", "plugins.json") }],
+            entries: [{ path: globalPluginsDir }],
+          }),
+        );
+
+        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          {
+            name: "deploy",
+            displayName: "team-kit:deploy",
+            path: extraSkillPath,
+            scope: "user",
+            enabled: true,
+          },
+          {
+            name: "plan-feature",
+            displayName: "migrated-settings:plan-feature",
+            description: "Plan a feature.",
+            path: migratedSkillPath,
+            scope: "user",
+            enabled: true,
+          },
+        ]);
+      }),
+  );
 });

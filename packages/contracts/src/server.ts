@@ -1248,6 +1248,8 @@ export const ServerConfig = Schema.Struct({
   threadFindProgressive: Schema.optionalKey(Schema.Boolean),
   /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */
   threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
+  /** Thread metadata updates accept `responseBookmark`; older servers drop it without an error. */
+  responseBookmarks: Schema.optionalKey(Schema.Boolean),
   featureFlags: Schema.optionalKey(ServerFeatureFlags),
   /** Settings patches may carry `secretProviders`; older servers drop the key without an error. */
   secretProviderSettings: Schema.optionalKey(Schema.Boolean),

@@ -8,6 +8,11 @@ import {
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import {
+  isResponseBookmarked,
+  responseBookmarkPreview,
+} from "@t3tools/client-runtime/response-bookmarks";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
@@ -18,7 +23,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { BookmarkIcon, GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -27,6 +32,7 @@ import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import { useResponseBookmarks } from "../../state/responseBookmarks";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -287,7 +293,7 @@ function AssistantMessageMeta({
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         alwaysVisible
           ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100 has-[[data-bookmarked]]:opacity-100",
         className,
       )}
     >
@@ -305,6 +311,7 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming ? <AssistantBookmarkButton message={message} /> : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton
           id={`${ctx.routeThreadKey}:${message.id}`}
@@ -325,6 +332,23 @@ function AssistantMessageMeta({
   );
 }
 
+function captureResponseOpening(
+  ownerDocument: Document,
+  threadRef: ScopedThreadRef,
+  message: ChatMessage,
+) {
+  // The meta row can sit below trailing tool rows, so the message may be virtualized away.
+  const source = [
+    ...ownerDocument.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
+  ].find(
+    (element) =>
+      element.dataset.assistantCitationSource === message.id &&
+      element.dataset.assistantCitationThread === threadRef.threadId &&
+      element.dataset.assistantCitationEnvironment === threadRef.environmentId,
+  );
+  return captureAssistantMessageOpening(source ?? null, message.text);
+}
+
 function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemId: TurnItemId }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -332,16 +356,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   if (!threadRef || !onReplyToResponse || !message.text.trim()) return null;
 
   const reply = (ownerDocument: Document) => {
-    // The meta row can sit below trailing tool rows, so the message may be virtualized away.
-    const source = [
-      ...ownerDocument.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
-    ].find(
-      (element) =>
-        element.dataset.assistantCitationSource === message.id &&
-        element.dataset.assistantCitationThread === threadRef.threadId &&
-        element.dataset.assistantCitationEnvironment === threadRef.environmentId,
-    );
-    const opening = captureAssistantMessageOpening(source ?? null, message.text);
+    const opening = captureResponseOpening(ownerDocument, threadRef, message);
     if (!opening) return;
     onReplyToResponse(
       responseContextRecord({
@@ -370,6 +385,47 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
       }
     >
       <ReplyIcon className="size-3" />
+    </SharedTooltipTrigger>
+  );
+}
+
+function AssistantBookmarkButton({ message }: { message: ChatMessage }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const { threadRef, onSetResponseBookmark } = ctx;
+  const bookmarked = isResponseBookmarked(useResponseBookmarks(threadRef), message.id);
+  const [busy, setBusy] = useState(false);
+  if (!threadRef || !onSetResponseBookmark || (!bookmarked && !message.text.trim())) return null;
+
+  const toggle = (ownerDocument: Document) => {
+    const preview = bookmarked
+      ? null
+      : responseBookmarkPreview(
+          captureResponseOpening(ownerDocument, threadRef, message)?.text ?? "",
+        );
+    if (!bookmarked && preview === null) return;
+    setBusy(true);
+    void onSetResponseBookmark(threadRef, message.id, preview).finally(() => setBusy(false));
+  };
+  const label = bookmarked ? gt`Remove bookmark` : gt`Bookmark this response`;
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          disabled={busy}
+          onClick={(event) => toggle(event.currentTarget.ownerDocument)}
+          aria-label={label}
+          aria-pressed={bookmarked}
+          data-bookmarked={bookmarked ? "" : undefined}
+        />
+      }
+      label={label}
+    >
+      <BookmarkIcon className={cn("size-3", bookmarked && "fill-current")} />
     </SharedTooltipTrigger>
   );
 }

@@ -114,6 +114,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         rollbackRequestId: _rollbackRequestId,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
+        // Bookmarks point at messages of the source thread, which a fork does not share.
+        responseBookmarks: _responseBookmarks,
         ...inherited
       } = input.sourceProjection.thread;
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);

@@ -470,6 +470,7 @@ import {
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useResponseBookmarksSupported, useSetResponseBookmark } from "../state/responseBookmarks";
 import { assetEnvironment } from "../state/assets";
 import {
   readEnvironmentScope,
@@ -930,6 +931,9 @@ export default function ChatView(props: ChatViewProps) {
     }
     return accepted;
   });
+  const setResponseBookmark = useSetResponseBookmark();
+  const setResponseBookmarkStable = useStableCallback(setResponseBookmark);
+  const responseBookmarksSupported = useResponseBookmarksSupported(environmentId);
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
   const [optimisticBlobPreviews] = useState(createOptimisticBlobPreviews);
   const [heldOptimisticUserMessages, setHeldOptimisticUserMessages] = useState(() =>
@@ -4366,6 +4370,9 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
+                  {...(isServerThread && !embedded && canOperateThread && responseBookmarksSupported
+                    ? { onSetResponseBookmark: setResponseBookmarkStable }
+                    : {})}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}

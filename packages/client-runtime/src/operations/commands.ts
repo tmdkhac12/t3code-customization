@@ -24,6 +24,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
+  type ResponseBookmarkUpdate,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
@@ -162,6 +163,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedBranch?: string | null | undefined;
   readonly expectedEmpty?: boolean;
+  readonly responseBookmark?: ResponseBookmarkUpdate;
 }
 
 export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
@@ -812,6 +814,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
+      input.responseBookmark !== undefined ||
       input.limitRecovery !== undefined
     ) {
       result = yield* dispatch({
@@ -825,6 +828,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.expectedBranch === undefined ? {} : { expectedBranch: input.expectedBranch }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
         ...(input.regenerateTitle === undefined ? {} : { regenerateTitle: input.regenerateTitle }),
+        ...(input.responseBookmark === undefined
+          ? {}
+          : { responseBookmark: input.responseBookmark }),
         ...(input.linkedPullRequest === undefined
           ? {}
           : { linkedPullRequest: input.linkedPullRequest }),

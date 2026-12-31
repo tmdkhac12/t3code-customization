@@ -88,6 +88,13 @@ function citationSegments(
   });
 }
 
+/** The text a response shows, without its Markdown syntax. */
+export function assistantResponsePlainText(markdown: string, m: M = mSource): string {
+  return citationSegments(markdown, undefined, undefined, m)
+    .map((segment) => segment.text)
+    .join("\n");
+}
+
 function occurrences(text: string, quote: string): number[] {
   const result: number[] = [];
   for (let index = text.indexOf(quote); index !== -1; index = text.indexOf(quote, index + 1))

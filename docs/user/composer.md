@@ -79,6 +79,10 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 Quoted text and comments count toward the message length limit and are preserved across copy/paste and [stashed prompts](#prompt-stash).
 
+## Bookmark an assistant response
+
+Use the bookmark button beneath a finished response to save it to its thread, and press it again to remove the bookmark. Once a thread has bookmarks, a bookmark button with their count appears in the thread header (the top bar on mobile). It opens the list, where picking a bookmark jumps to that response. Bookmarks belong to one thread, and a fork starts without them.
+
 ## Recall a sent prompt
 
 On web and desktop, press `ArrowUp` in an empty composer to recall earlier prompts in the thread. Older prompts load as you reach them. Press `ArrowDown` to move forward. Recall restores prompt text along with thread and machine mentions. Editing a recalled prompt turns it into a normal draft.

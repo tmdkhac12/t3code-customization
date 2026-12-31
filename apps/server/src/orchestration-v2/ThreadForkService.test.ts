@@ -157,6 +157,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       pinOrderKey: "a0",
       activeOrderKey: "a1",
       autoSettleDisabledAt: snoozedAt,
+      responseBookmarks: [{ messageId: MessageId.make("message:bookmarked"), preview: "Saved" }],
       delegatedFrom: {
         environmentId: EnvironmentId.make("linked-environment"),
         threadId: ThreadId.make("linked-parent"),
@@ -202,6 +203,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.pinOrderKey);
     assert.isNull(result.targetThread.activeOrderKey);
     assert.isNull(result.targetThread.autoSettleDisabledAt);
+    assert.isUndefined(result.targetThread.responseBookmarks);
     assert.equal(result.targetThread.pullRequests?.[0]?.number, 42);
     assert.isUndefined(result.targetThread.pullRequests?.[0]?.reviewTarget);
     assert.isUndefined(result.targetThread.pullRequests?.[0]?.watch);

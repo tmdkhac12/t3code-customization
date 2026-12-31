@@ -3696,6 +3696,60 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("response bookmarks add, dedupe and remove without bumping thread activity", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:bookmarks");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-bookmarks"),
+      threadId,
+      projectId: ProjectId.make("project:bookmarks"),
+      title: "Bookmarks",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const created = yield* projections.getThreadShell(threadId);
+    const first = MessageId.make("message:bookmark-first");
+    const second = MessageId.make("message:bookmark-second");
+    const bookmark = (id: string, messageId: MessageId, preview: string | null) =>
+      orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(id),
+        threadId,
+        responseBookmark: { messageId, preview },
+      });
+    const bookmarks = () =>
+      projections
+        .getThreadProjection(threadId)
+        .pipe(Effect.map(({ thread }) => thread.responseBookmarks));
+
+    yield* TestClock.adjust("1 second");
+    yield* bookmark("bookmark-first", first, "First reply");
+    yield* bookmark("bookmark-second", second, "Second reply");
+    yield* bookmark("bookmark-first-again", first, "First reply, again");
+    assert.deepEqual(yield* bookmarks(), [
+      { messageId: first, preview: "First reply, again" },
+      { messageId: second, preview: "Second reply" },
+    ]);
+    yield* bookmark("unbookmark-first", first, null);
+    assert.deepEqual(yield* bookmarks(), [{ messageId: second, preview: "Second reply" }]);
+
+    const after = yield* projections.getThreadShell(threadId);
+    assert.equal(after?.updatedAt.toString(), created?.updatedAt.toString());
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.updatedAt.toString(),
+      created?.updatedAt.toString(),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a message waits for the worktree a launch is still preparing", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

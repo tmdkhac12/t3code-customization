@@ -610,6 +610,21 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/** Longest stored preview; clients cut the response text to this. */
+export const RESPONSE_BOOKMARK_PREVIEW_MAX_LENGTH = 160;
+
+export const ResponseBookmark = Schema.Struct({
+  messageId: MessageId,
+  preview: Schema.String.check(Schema.isMaxLength(RESPONSE_BOOKMARK_PREVIEW_MAX_LENGTH)),
+});
+export type ResponseBookmark = typeof ResponseBookmark.Type;
+
+export const ResponseBookmarkUpdate = Schema.Struct({
+  ...ResponseBookmark.fields,
+  preview: Schema.NullOr(ResponseBookmark.fields.preview),
+});
+export type ResponseBookmarkUpdate = typeof ResponseBookmarkUpdate.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -670,6 +685,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  responseBookmarks: Schema.optional(Schema.Array(ResponseBookmark)),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -3876,6 +3892,7 @@ export const OrchestrationV2Command = Schema.Union([
     continuation: Schema.optional(Schema.Struct({ messageId: MessageId, resumeRunId: RunId })),
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
+    responseBookmark: Schema.optional(ResponseBookmarkUpdate),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),

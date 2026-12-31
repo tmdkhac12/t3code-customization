@@ -54,6 +54,8 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
+  type ResponseBookmark,
+  type ResponseBookmarkUpdate,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isListedThreadLineage,
@@ -1032,6 +1034,35 @@ function askedForLinkedMachine(
   const normalize = (text: string | undefined) => text?.trim().toLowerCase() ?? "";
   const hint = normalize(card.hint);
   return hint !== "" && hint === normalize(linked.hint) && hint === normalize(linked.linkedLabel);
+}
+
+const MAX_RESPONSE_BOOKMARKS = 200;
+
+function applyResponseBookmark(
+  existing: ReadonlyArray<ResponseBookmark>,
+  update: ResponseBookmarkUpdate,
+): ReadonlyArray<ResponseBookmark> {
+  const others = existing.filter(({ messageId }) => messageId !== update.messageId);
+  return update.preview === null
+    ? others
+    : [{ messageId: update.messageId, preview: update.preview }, ...others].slice(
+        0,
+        MAX_RESPONSE_BOOKMARKS,
+      );
+}
+
+function isBookmarkOnlyMetadataUpdate(
+  command: Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }>,
+): boolean {
+  return (
+    command.responseBookmark !== undefined &&
+    command.title === undefined &&
+    command.regenerateTitle === undefined &&
+    command.branch === undefined &&
+    command.worktreePath === undefined &&
+    command.linkedPullRequest === undefined &&
+    command.limitRecovery === undefined
+  );
 }
 
 // A workspace change detaches the session, which can settle the calling run at once. Queuing its
@@ -6591,6 +6622,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
         case "thread.metadata.update": {
+          const bookmark = command.responseBookmark;
+          const responseBookmarks =
+            bookmark === undefined
+              ? undefined
+              : applyResponseBookmark(thread.responseBookmarks ?? [], bookmark);
           const previousRecovery =
             thread.limitRecovery?.runId === command.limitRecovery?.runId &&
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
@@ -6611,6 +6647,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
+            ...(responseBookmarks === undefined ? {} : { responseBookmarks }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
@@ -6661,7 +6698,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
-            updatedAt: now,
+            updatedAt: isBookmarkOnlyMetadataUpdate(command) ? thread.updatedAt : now,
           };
         }
         case "thread.pull-request.link":
@@ -7096,9 +7133,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
         case "thread.workspace.move":
-        case "thread.metadata.update":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
+        // A bookmark is organization like a tag, not thread activity.
+        case "thread.metadata.update":
+          return isBookmarkOnlyMetadataUpdate(command)
+            ? ("thread.tags-updated" as const)
+            : ("thread.metadata-updated" as const);
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request.watch":

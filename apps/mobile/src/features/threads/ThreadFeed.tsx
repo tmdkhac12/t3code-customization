@@ -24,14 +24,17 @@ import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingC
 import { Sheet } from "../../components/ui/Sheet";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
-import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
+import {
+  assistantResponsePlainText,
+  collectMobileAssistantTextSelectors,
+} from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   type ThreadId,
   type EnvironmentId,
@@ -373,8 +376,18 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
   readEnvironmentScope,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
+import {
+  useResponseBookmarks,
+  useResponseBookmarksSupported,
+  useSetResponseBookmark,
+} from "../../state/response-bookmarks";
+import {
+  isResponseBookmarked,
+  responseBookmarkPreview,
+} from "@t3tools/client-runtime/response-bookmarks";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import {
   agentDelegateWorktrees,
@@ -656,6 +669,57 @@ function AssistantForkButton(props: {
           type="monochrome"
         />
       )}
+    </Pressable>
+  );
+}
+
+function AssistantBookmarkButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly iconColor: ColorValue;
+  readonly buttonSize: number;
+  readonly iconSize: number;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+  const supported = useResponseBookmarksSupported(props.environmentId);
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const bookmarked = isResponseBookmarked(useResponseBookmarks(threadRef), props.messageId);
+  const setResponseBookmark = useSetResponseBookmark();
+  const [busy, setBusy] = useState(false);
+  if (!supported || !canOperate || (!bookmarked && props.text.trim().length === 0)) return null;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={bookmarked ? gt`Remove bookmark` : gt`Bookmark this response`}
+      accessibilityState={{ selected: bookmarked, disabled: busy }}
+      disabled={busy}
+      onPress={() => {
+        const preview = bookmarked
+          ? null
+          : responseBookmarkPreview(assistantResponsePlainText(props.text, m));
+        if (!bookmarked && preview === null) return;
+        void Haptics.selectionAsync();
+        setBusy(true);
+        void setResponseBookmark(threadRef, props.messageId, preview).finally(() => setBusy(false));
+      }}
+      className="h-7 w-7 items-center justify-center disabled:opacity-40"
+      style={
+        Platform.OS === "android"
+          ? { width: props.buttonSize, height: props.buttonSize }
+          : undefined
+      }
+    >
+      <SymbolView
+        name={bookmarked ? "bookmark.fill" : "bookmark"}
+        size={props.iconSize}
+        tintColor={props.iconColor}
+        type="monochrome"
+      />
     </Pressable>
   );
 }
@@ -2314,6 +2378,15 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               sourceTitle={props.threadTitle}
             />
           ) : null}
+          <AssistantBookmarkButton
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            messageId={message.id}
+            text={renderedText}
+            iconColor={iconSubtleColor}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
           <ReadAloudButton
             id={readAloudId}
             text={renderedText}

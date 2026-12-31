@@ -289,6 +289,7 @@ interface MessagesTimelineProps {
   getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
+  onSetResponseBookmark?: TimelineRowSharedState["onSetResponseBookmark"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
@@ -435,6 +436,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   getShortcutContext,
   onAskAssistantTextInSideChat,
   onReplyToResponse,
+  onSetResponseBookmark,
   isWorking,
   syncing = false,
   runlessWorkActive = false,
@@ -1522,6 +1524,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onAskAssistantTextInSideChat,
     citationRequest: readyCitationRequest,
     onReplyToResponse,
+    onSetResponseBookmark,
     listRef,
     timestampFormat,
     routeThreadKey,

@@ -1,3 +1,4 @@
+import { useNavigation } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -10,10 +11,15 @@ import {
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
+import {
+  useResponseBookmarks,
+  useResponseBookmarksSupported,
+} from "../../state/response-bookmarks";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import {
@@ -127,6 +133,12 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
+  const navigation = useNavigation();
+  const bookmarkThreadId = ThreadId.make(String(props.gitControls.threadId));
+  const bookmarks = useResponseBookmarks(
+    props.draft ? null : scopeThreadRef(environmentId, bookmarkThreadId),
+  );
+  const bookmarksSupported = useResponseBookmarksSupported(environmentId);
   const actions: AppBarAction[] = [];
   if (props.hasThreadCwd) {
     actions.push({
@@ -136,6 +148,18 @@ export function ThreadHeader(props: {
       disabled: !props.gitControls.canOpenFiles,
       separateBackground: false,
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+    });
+  }
+  if (bookmarksSupported && bookmarks.length > 0) {
+    actions.push({
+      accessibilityLabel: gt`Bookmarks`,
+      icon: "bookmark",
+      separateBackground: false,
+      onPress: () =>
+        navigation.navigate("ThreadBookmarks", {
+          environmentId: String(environmentId),
+          threadId: String(bookmarkThreadId),
+        }),
     });
   }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {

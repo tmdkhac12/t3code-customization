@@ -240,6 +240,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
         expect(result).toEqual({
           relativePath: absolutePath,
+          hostEditPath: expect.any(String),
           contents: "# Report\n",
           byteLength: 9,
           truncated: false,
@@ -270,10 +271,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
         expect(result).toEqual({
           relativePath,
+          hostEditPath: expect.any(String),
           contents: "# Notes\n",
           byteLength: 8,
           truncated: false,
         });
+        yield* workspaceFileSystem
+          .writeFile({
+            cwd,
+            relativePath,
+            hostEditPath: result.hostEditPath!,
+            contents: "# Updated\n",
+            ifRevisions: [fileContentRevision(result.contents)],
+          })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        expect(yield* fs.readFileString(path.join(home, ".claude/CLAUDE.md"))).toBe("# Updated\n");
+        expect(yield* fs.readFileString(path.join(cwd, relativePath))).toBe("Workspace decoy\n");
       }),
     );
 
@@ -480,7 +495,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
-    it.effect("rejects writes by absolute path", () =>
+    it.effect("only edits an existing host file at the confirmed destination and revision", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const home = yield* makeTempDir;
+        yield* writeTextFile(home, ".bashrc");
+        const relativePath = path.join(home, ".bashrc");
+        const read = yield* service.readFile({ cwd, relativePath });
+        const input = {
+          cwd,
+          relativePath,
+          hostEditPath: read.hostEditPath!,
+          contents: "echo hello\n",
+          ifRevisions: [fileContentRevision("")],
+        };
+        yield* service.writeFile(input);
+        expect(yield* fs.readFileString(relativePath)).toBe(input.contents);
+        expect(
+          yield* service.writeFile({ ...input, contents: "stale" }).pipe(Effect.flip),
+        ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFileChangedError);
+        yield* writeTextFile(home, "other");
+        yield* service
+          .writeFile({ ...input, relativePath: path.join(home, "other") })
+          .pipe(Effect.flip);
+        expect(yield* fs.readFileString(path.join(home, "other"))).toBe("");
+        yield* fs.remove(relativePath);
+        yield* service.writeFile(input).pipe(Effect.flip);
+        expect(yield* fs.exists(relativePath)).toBe(false);
+      }),
+    );
+
+    it.effect("rejects absolute paths on ordinary workspace writes", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const path = yield* Path.Path;
@@ -838,6 +886,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const path = yield* Path.Path;
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, ".git/config", "[core]\n");
+        const hostEditPath = yield* fileSystem.realPath(path.join(cwd, ".git/config"));
+        const gitFile = { cwd, relativePath: hostEditPath };
+        expect((yield* workspaceFileSystem.readFile(gitFile)).hostEditPath).toBeUndefined();
+        yield* workspaceFileSystem
+          .writeFile({ ...gitFile, hostEditPath, contents: "no" })
+          .pipe(Effect.flip);
         yield* writeTextFile(cwd, ".bare/HEAD", "ref: refs/heads/main\n");
         yield* writeTextFile(cwd, ".bare/objects/info/packs");
         yield* writeTextFile(cwd, ".bare/refs/heads/main");

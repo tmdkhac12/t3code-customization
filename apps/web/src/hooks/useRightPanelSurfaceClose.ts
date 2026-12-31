@@ -30,6 +30,8 @@ import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useStableCallback } from "./useStableCallback";
+import { isHostPath } from "@t3tools/shared/path";
+import type { FilePendingListener } from "../components/files/fileSaveSessions";
 
 /**
  * Closing releases preview and terminal sessions, and deletes a side chat that never ran.
@@ -37,6 +39,8 @@ import { useStableCallback } from "./useStableCallback";
  */
 export function useRightPanelSurfaceClose(input: {
   readonly threadRef: ScopedThreadRef | null;
+  readonly workspaceRoot?: string | undefined;
+  readonly onPendingChange?: FilePendingListener;
   readonly terminalLabelsById: ReadonlyMap<string, string>;
 }) {
   const m = useMessages();
@@ -117,6 +121,28 @@ export function useRightPanelSurfaceClose(input: {
     );
   };
   const finishClose = (toClose: readonly RightPanelSurface[]) => {
+    if (!threadRef) return;
+    const { workspaceRoot, onPendingChange } = input;
+    const targets = toClose.flatMap((surface) =>
+      surface.kind === "file" && !surface.attachment && isHostPath(surface.relativePath)
+        ? [
+            {
+              environmentId: threadRef.environmentId,
+              cwd: workspaceRoot ?? "",
+              relativePath: surface.relativePath,
+            },
+          ]
+        : [],
+    );
+    if (targets.length && onPendingChange) {
+      void import("../components/files/fileSaveSessions")
+        .then(({ confirmHostFileClose }) => confirmHostFileClose(targets, onPendingChange, view))
+        .then((confirmed) => {
+          if (confirmed) closeConfirmed(toClose);
+        });
+    } else closeConfirmed(toClose);
+  };
+  const closeConfirmed = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
     const store = useRightPanelStore.getState();
     const { activeSurfaceId, surfaces } = selectThreadRightPanelState(store.byThreadKey, threadRef);

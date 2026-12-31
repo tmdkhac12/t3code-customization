@@ -55,6 +55,8 @@ interface ProjectQueryState<A> {
 }
 
 interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult> {
+  readonly hasDraft: boolean;
+  readonly savingHostFile: boolean;
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
@@ -97,18 +99,36 @@ export function setProjectFileQueryData(
   relativePath: string,
   contents: string,
   shown: string,
+  hostEditPath?: string,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   const previous = appAtomRegistry.get(atom);
+  if (
+    hostEditPath &&
+    previous?.saved === false &&
+    !previous.hostSave &&
+    !previous.changedOnDisk &&
+    previous.replaces?.length === 1 &&
+    previous.hostBaseline === contents
+  ) {
+    clearProjectFileQueryData(environmentId, cwd, relativePath);
+    return;
+  }
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
   appAtomRegistry.set(atom, {
     ...(previous?.saved === false
       ? previous
-      : { saved: false, replaces: [fileContentRevision(shown)], changedOnDisk: false }),
+      : {
+          saved: false,
+          replaces: [fileContentRevision(shown)],
+          changedOnDisk: false,
+          ...(hostEditPath ? { hostBaseline: shown } : {}),
+        }),
     data: {
       relativePath,
+      ...(hostEditPath ? { hostEditPath } : {}),
       contents,
       byteLength: new TextEncoder().encode(contents).byteLength,
       truncated: false,
@@ -151,7 +171,7 @@ export function updateUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
-  update: Partial<Pick<UnsavedProjectFile, "replaces" | "changedOnDisk">>,
+  update: Partial<Pick<UnsavedProjectFile, "replaces" | "changedOnDisk" | "hostSave">>,
 ): void {
   const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath);
   if (unsaved === null) return;
@@ -166,6 +186,7 @@ export const hasUnsavedProjectFile = (): boolean =>
   [...unsavedFileMounts.keys()].some((atom) => {
     const file = appAtomRegistry.get(atom);
     if (file?.saved !== false) return false;
+    if (file.hostSave) return true;
     // An edit taken back leaves the text the file already holds.
     const revision = fileContentRevision(file.data.contents);
     const isFileText =
@@ -188,6 +209,7 @@ export function confirmProjectFileQueryData(
     if (optimisticFile?.saved === false) {
       appAtomRegistry.set(atom, {
         ...optimisticFile,
+        ...(optimisticFile.data.hostEditPath ? { hostBaseline: contents } : {}),
         replaces: [fileContentRevision(contents)],
         changedOnDisk: false,
       });
@@ -350,6 +372,8 @@ export function useProjectFileQuery(
     readError,
     isNotFile,
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
+    hasDraft: optimisticFile?.saved === false,
+    savingHostFile: optimisticFile?.saved === false && !!optimisticFile.hostSave,
     changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
     isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
     refresh,

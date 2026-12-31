@@ -22,6 +22,12 @@ export interface ShortcutModifierStateLike {
   altKey: boolean;
 }
 
+export const isSaveChord = (event: ShortcutEventLike, mac: boolean) =>
+  (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+  !event.shiftKey &&
+  !event.altKey &&
+  resolveEventKeys(event).has("s");
+
 export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Backquote: "`",
   Backslash: "\\",

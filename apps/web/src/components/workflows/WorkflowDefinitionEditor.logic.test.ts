@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { diskChange, isSaveChord } from "./WorkflowDefinitionEditor.logic";
+import { diskChange } from "./WorkflowDefinitionEditor.logic";
+import { isSaveChord } from "@t3tools/shared/keybindingMatching";
 
 describe("diskChange", () => {
   it.each([

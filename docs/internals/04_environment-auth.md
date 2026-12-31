@@ -164,8 +164,10 @@ credential never falls back to the reusable dev credential.
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading
 any file the server's OS user can read (for example, artifacts an agent writes in a temp directory,
-or a folder a worktree links in from outside it). Writes stay inside the workspace root, symlinks
-included; see [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+or a folder a worktree links in from outside it). Workspace-relative writes stay inside the root,
+including through symlinks. Editing an existing text file by absolute or home-relative path also
+requires `filesystem:read` and `terminal:operate` alongside `filesystem:write`, since shell startup
+files can run commands. The editor pins the resolved destination shown when opening the file.
 
 Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
 identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never

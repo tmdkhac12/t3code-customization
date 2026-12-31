@@ -42,6 +42,8 @@ export type OptimisticProjectFile = {
 } & (
   | {
       readonly saved: false;
+      readonly hostSave?: Promise<void> | undefined;
+      readonly hostBaseline?: string;
       /**
        * Revisions of the texts a save may replace: what the person saw before the edit, and what a
        * save that got no answer may have left. Null is the person's decision to replace anything.
@@ -72,9 +74,11 @@ function writtenFilePaths(
   result: EnvironmentRpcSuccess<typeof WS_METHODS.projectsWriteFile>,
 ) {
   return new Set(
-    [result.relativePath, input.relativePath].map((path) =>
-      resolveWorkspaceFilePath(path, input.cwd),
-    ),
+    [
+      result.relativePath,
+      input.relativePath,
+      ...(input.hostEditPath ? [input.hostEditPath] : []),
+    ].map((path) => resolveWorkspaceFilePath(path, input.cwd)),
   );
 }
 
@@ -276,7 +280,7 @@ export function createProjectEnvironmentAtoms<R, E>(
         Effect.sync(() => {
           // A diff can be rooted at a nested repository inside the editor's workspace.
           let directory = input.cwd;
-          for (const segment of result.relativePath.split("/")) {
+          for (const segment of input.hostEditPath ? [] : result.relativePath.split("/")) {
             const revision = projectFileWriteRevision(environmentId, directory);
             if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
             directory = resolveWorkspaceFilePath(segment, directory);

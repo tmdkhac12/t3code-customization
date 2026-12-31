@@ -48,7 +48,9 @@ vi.mock(import("~/state/projects"), async (original) => {
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   changeFileSaveSession,
+  confirmHostFileClose,
   dropFileDraft,
+  saveHostFile,
   saveOverChangedFile,
   useFileSaveSession,
 } from "./fileSaveSessions";
@@ -82,6 +84,31 @@ function MarkdownSurface() {
 }
 
 describe("file save sessions in React", () => {
+  it("never flushes unsaved host edits on a timer, unload or unmount", async () => {
+    const host = { ...target, relativePath: "/home/test/.bashrc" };
+    const { environmentId, cwd, relativePath } = host;
+    function HostEditor() {
+      useFileSaveSession(host, onPendingChange);
+      return null;
+    }
+    runAtomCommand.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+    await using screen = await render(<HostEditor />, { router: false });
+    using _timers = fakeTimers();
+    setProjectFileQueryData(environmentId, cwd, relativePath, "new", "read", relativePath);
+    changeFileSaveSession(host, "new", onPendingChange);
+    await vi.runAllTimersAsync();
+    expect(asksBeforeLeaving()).toBe(true);
+    await screen.unmount();
+    await vi.runAllTimersAsync();
+    expect(runAtomCommand).not.toHaveBeenCalled();
+    const saving = saveHostFile(host, onPendingChange);
+    const closing = confirmHostFileClose([host], onPendingChange, window);
+    await saving;
+    expect(await closing).toBe(true);
+    expect(runAtomCommand).toHaveBeenCalledOnce();
+    expect(getUnsavedProjectFile(environmentId, cwd, relativePath)).toBeNull();
+  });
+
   it("writes a pending draft once when the file switches surfaces under StrictMode", async () => {
     let finishWrite = () => {};
     runAtomCommand.mockReset().mockImplementation(

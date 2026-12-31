@@ -168,7 +168,7 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectReadFileResult,
       WorkspaceFileSystemError | WorkspacePaths.WorkspacePathOutsideRootError
     >;
-    /** Writes inside a known workspace only. */
+    /** Host edits additionally require a pinned destination and terminal access at the RPC boundary. */
     readonly writeFile: (
       input: ProjectWriteFileInput,
     ) => Effect.Effect<
@@ -235,12 +235,15 @@ async function replaceContents(
   filePath: string,
   contents: string | Uint8Array,
   compared: ProjectReadFileResult | null,
+  allowCreate = true,
 ): Promise<void> {
   const handle = await NodeFSP.open(
     filePath,
     // No O_TRUNC: a write that fails partway has to leave the old text.
     // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-    NodeFS.constants.O_RDWR | NodeFS.constants.O_CREAT | (NodeFS.constants.O_NOFOLLOW ?? 0),
+    NodeFS.constants.O_RDWR |
+      (allowCreate ? NodeFS.constants.O_CREAT : 0) |
+      (NodeFS.constants.O_NOFOLLOW ?? 0),
   );
   try {
     const { size } = await handle.stat();
@@ -422,7 +425,12 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
-      return { relativePath: requestedPath, realTargetPath, outsideRoot: false };
+      return {
+        relativePath: requestedPath,
+        realTargetPath,
+        outsideRoot: false,
+        hostPath: absolutePath,
+      };
     }
 
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
@@ -658,11 +666,60 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const hostEditDestination = Effect.fn("WorkspaceFileSystem.hostEditDestination")(function* (
+    target: Effect.Success<ReturnType<typeof resolveReadTarget>>,
+  ) {
+    const { realTargetPath } = target;
+    if (
+      !("hostPath" in target) ||
+      !target.hostPath ||
+      !realTargetPath ||
+      isNetworkPath(target.hostPath) ||
+      isNetworkPath(realTargetPath)
+    )
+      return null;
+    const namedPath = path.resolve(target.hostPath);
+    const protectedPath = yield* Effect.promise(async () => {
+      try {
+        return (
+          (await isInGitFolder(realTargetPath)) ||
+          (namedPath !== realTargetPath && (await isInGitFolder(namedPath)))
+        );
+      } catch {
+        return true;
+      }
+    });
+    return protectedPath ? null : realTargetPath;
+  });
+
   const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
     "WorkspaceFileSystem.readFile",
   )(function* (input) {
     const target = yield* resolveReadTarget(input);
-    return yield* readTarget(input, target, PROJECT_READ_FILE_MAX_BYTES);
+    const file = yield* readTarget(input, target, PROJECT_READ_FILE_MAX_BYTES);
+    if (
+      !("hostPath" in target) ||
+      input.encoding ||
+      file.truncated ||
+      target.realTargetPath === null
+    )
+      return file;
+    const hostEditPath = yield* hostEditDestination(target);
+    return hostEditPath ? { ...file, hostEditPath } : file;
+  });
+
+  const resolveHostEdit = Effect.fn("WorkspaceFileSystem.resolveHostEdit")(function* (
+    input: ProjectWriteFileInput,
+  ) {
+    const target = yield* resolveReadTarget({ cwd: input.cwd, relativePath: input.relativePath });
+    const realTargetPath = yield* hostEditDestination(target);
+    if (!realTargetPath || realTargetPath !== input.hostEditPath || input.encoding !== undefined) {
+      return yield* new WorkspacePaths.WorkspacePathOutsideRootError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+    }
+    return { relativePath: input.relativePath, realTargetPath };
   });
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
@@ -763,9 +820,9 @@ export const make = Effect.gen(function* () {
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
     let compared: ProjectReadFileResult | null = null;
-    if (input.ifRevisions !== undefined) {
+    if (input.ifRevisions !== undefined || input.hostEditPath !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-      const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
+      const accepted = [...(input.ifRevisions ?? []), fileContentRevision(input.contents)];
       compared = yield* readTarget(
         { ...input, allowMissing: true },
         { ...target, outsideRoot: false },
@@ -775,7 +832,8 @@ export const make = Effect.gen(function* () {
         compared === null ||
         compared.exists === false ||
         compared.truncated ||
-        !accepted.includes(fileContentRevision(compared.contents))
+        (input.ifRevisions !== undefined &&
+          !accepted.includes(fileContentRevision(compared.contents)))
       ) {
         return yield* new WorkspaceFileChangedError({
           workspaceRoot: input.cwd,
@@ -785,25 +843,26 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new WorkspaceFileSystemOperationError({
-            workspaceRoot: input.cwd,
-            relativePath: input.relativePath,
-            resolvedPath: realTargetPath,
-            operationPath: path.dirname(realTargetPath),
-            operation: "make-directory",
-            cause,
-          }),
-      ),
-    );
+    if (input.hostEditPath === undefined)
+      yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: path.dirname(realTargetPath),
+              operation: "make-directory",
+              cause,
+            }),
+        ),
+      );
     yield* Effect.tryPromise({
       try: () =>
         base64
           ? // `compared` holds base64 text here, not what is in the file.
             replaceContents(realTargetPath, decodeBase64(input.contents), null)
-          : replaceContents(realTargetPath, contents, compared),
+          : replaceContents(realTargetPath, contents, compared, input.hostEditPath === undefined),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -844,7 +903,10 @@ export const make = Effect.gen(function* () {
     "WorkspaceFileSystem.writeFile",
   )(function* (input) {
     yield* knownWorkspaces.assertContains(input.cwd);
-    const target = yield* resolveWriteTarget(input);
+    const target =
+      input.hostEditPath === undefined
+        ? yield* resolveWriteTarget(input)
+        : yield* resolveHostEdit(input);
     const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
     // write starts, its interrupt still stops the save.

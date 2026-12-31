@@ -10,12 +10,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+import { isHostPath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
+import { requestConfirmDialog } from "~/confirmDialog";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -215,7 +217,7 @@ function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): stri
   return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
 }
 
-const fileSaveSessions = createFileSaveSessions({
+const saveDeps: FileSaveSessionDeps = {
   debounceMs: 500,
   canPersist: ({ environmentId, cwd, relativePath }) => {
     if (!readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) return false;
@@ -246,6 +248,7 @@ const fileSaveSessions = createFileSaveSessions({
         cwd,
         relativePath,
         contents,
+        ...(unsaved.data.hostEditPath ? { hostEditPath: unsaved.data.hostEditPath } : {}),
         ...(replaces === null ? {} : { ifRevisions: replaces }),
       },
     });
@@ -293,7 +296,8 @@ const fileSaveSessions = createFileSaveSessions({
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFile(environmentId, cwd, relativePath)?.data.contents ?? null,
-});
+};
+const fileSaveSessions = createFileSaveSessions(saveDeps);
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
@@ -302,13 +306,96 @@ export function useFileSaveSession(
 ): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the lease is a mount-scoped external resource; React runs every unmount cleanup before mount setups, so a surface switch flushes before the next surface recovers.
   useEffect(
-    () => fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
+    () =>
+      isHostPath(relativePath)
+        ? undefined
+        : fileSaveSessions.acquire({ environmentId, cwd, relativePath }, onPendingChange),
     [environmentId, cwd, relativePath, onPendingChange],
   );
 }
 
-export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
+export function changeFileSaveSession(
+  target: FileSaveTarget,
+  contents: string,
+  onPendingChange?: FilePendingListener,
+): void {
+  if (isHostPath(target.relativePath)) {
+    onPendingChange?.(
+      target.relativePath,
+      getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath) !== null,
+    );
+    return;
+  }
   fileSaveSessions.change(target, contents);
+}
+
+// Only an explicit save may send host text. A newer edit stays pending even if this write succeeds.
+export async function saveHostFile(
+  target: FileSaveTarget,
+  onPendingChange: FilePendingListener,
+): Promise<void> {
+  const { environmentId, cwd, relativePath } = target;
+  const draft = getUnsavedProjectFile(environmentId, cwd, relativePath);
+  if (!draft?.data.hostEditPath || draft.hostSave || !saveDeps.canPersist(target)) return;
+  const { contents } = draft.data;
+  const hostSave = saveDeps
+    .persist(target, contents)
+    .then((result) => {
+      if (result._tag === "Success") {
+        if (saveDeps.confirm(target, contents)) onPendingChange(relativePath, false);
+      } else if (!isChangedOnDisk(result)) {
+        saveDeps.reportFailure(target, result, () => {});
+      }
+    })
+    .finally(() => {
+      updateUnsavedProjectFile(environmentId, cwd, relativePath, { hostSave: undefined });
+    });
+  updateUnsavedProjectFile(environmentId, cwd, relativePath, { hostSave });
+  await hostSave;
+}
+
+export async function confirmHostFileClose(
+  targets: readonly FileSaveTarget[],
+  onPendingChange: FilePendingListener,
+  view: Window,
+): Promise<boolean> {
+  const saves = targets.flatMap(
+    ({ environmentId, cwd, relativePath }) =>
+      getUnsavedProjectFile(environmentId, cwd, relativePath)?.hostSave ?? [],
+  );
+  if (saves.length) await Promise.all(saves);
+  const drafts = targets.flatMap((target) => {
+    const draft = getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath);
+    return draft?.data.hostEditPath ? [{ target, draft }] : [];
+  });
+  if (!drafts.length) return true;
+  const m = await getMessages();
+  const discard = await requestConfirmDialog(
+    m(msg("Discard changes?")),
+    {
+      details: drafts.map(({ draft }) => draft.data.hostEditPath).join("\n"),
+      cancelLabel: m(msg("Continue editing")),
+      confirmLabel: m(msg("Discard")),
+      variant: "destructive",
+    },
+    view,
+  );
+  if (
+    !discard ||
+    drafts.some(({ target, draft }) => {
+      const current = getUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath);
+      return current?.data !== draft.data || !!current.hostSave;
+    })
+  )
+    return false;
+  for (const { target } of drafts) {
+    dropFileDraft(target);
+    appAtomRegistry.refresh(
+      getProjectFileQueryAtom(target.environmentId, target.cwd, target.relativePath),
+    );
+    onPendingChange(target.relativePath, false);
+  }
+  return true;
 }
 
 /** The person decided that their text wins, whatever the file holds by now. The question stays until the answer. */
@@ -319,7 +406,8 @@ export function saveOverChangedFile(
   updateUnsavedProjectFile(target.environmentId, target.cwd, target.relativePath, {
     replaces: null,
   });
-  fileSaveSessions.save(target, onPendingChange);
+  if (isHostPath(target.relativePath)) void saveHostFile(target, onPendingChange);
+  else fileSaveSessions.save(target, onPendingChange);
 }
 
 /** The person takes the text on disk, and their own is dropped. */

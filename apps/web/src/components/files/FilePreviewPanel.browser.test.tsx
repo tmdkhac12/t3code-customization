@@ -5,7 +5,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -41,6 +41,18 @@ vi.mock(import("~/state/session"), async (original) => ({
   readPreparedConnection: () => ({ httpBaseUrl: "http://environment.test" }) as never,
   useEnvironmentScope: () => true,
 }));
+vi.mock(import("~/state/projects"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      writeFile: { ...actual.projectEnvironment.writeFile, permissionAtom: () => allowed },
+    },
+  };
+});
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -192,11 +204,17 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
       isNotFile: false,
       isFile: true,
       changedOnDisk: false,
+      hasDraft: optimistic !== null,
+      savingHostFile: false,
       isOverwriting: false,
       refresh: state.fileRefresh,
     };
   },
   getOptimisticProjectFileQueryData: () => state.optimistic,
+  clearProjectFileQueryData: () => {
+    state.optimistic = null;
+    for (const listener of state.optimisticListeners) listener();
+  },
   getUnsavedProjectFile: () =>
     state.optimistic && {
       saved: false,
@@ -209,8 +227,16 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     _cwd: string,
     relativePath: string,
     contents: string,
+    _shown: string,
+    hostEditPath?: string,
   ) => {
-    state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+    state.optimistic = {
+      relativePath,
+      contents,
+      truncated: false,
+      byteLength: contents.length,
+      ...(hostEditPath ? { hostEditPath } : {}),
+    };
     for (const listener of state.optimisticListeners) listener();
   },
   confirmProjectFileQueryData: () => true,
@@ -221,6 +247,9 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { FilePreviewDialogHost, openFileLinkFromChat } from "./FilePreviewDialog";
+import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -313,6 +342,94 @@ function deepActiveElement() {
 }
 
 describe("source file focus", () => {
+  it("keeps a host draft when continuing and discards without saving when closing the dialog", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const relativePath = "/outside/notes.txt";
+    state.file = {
+      relativePath,
+      hostEditPath: relativePath,
+      contents: "old",
+      byteLength: 3,
+      truncated: false,
+    };
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <FilePreviewDialogHost
+          threadRef={threadRef}
+          workspaceRoot="/workspace"
+          projectName="Project"
+          projectId={undefined}
+          composerDraftTarget={threadRef}
+          keybindings={[]}
+          availableEditors={[]}
+          pendingSurfaceIds={new Set()}
+          onPendingChange={vi.fn()}
+          workspaceMutationId={null}
+        />
+        <ConfirmDialogHost />
+      </AppAtomRegistryProvider>,
+    );
+    openFileLinkFromChat(threadRef, relativePath, undefined);
+    const editor = await vi.waitFor(() => {
+      const content = document
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content).toBeTruthy();
+      return content!;
+    });
+    await userEvent.click(editor);
+    await userEvent.keyboard("x");
+    const close = page.getByRole("button", { name: "Close", exact: true });
+    await close.click();
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Continue editing" }).click();
+    expect(state.optimistic?.contents).toContain("x");
+    await close.click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await vi.waitFor(() => expect(state.optimistic).toBeNull());
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(state.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("edits an empty host file immediately and saves only on request", async () => {
+    using _settings = setup();
+    const relativePath = "~/.bashrc";
+    const hostEditPath = "C:\\Users\\test\\.bashrc";
+    state.file = { relativePath, hostEditPath, contents: "", byteLength: 0, truncated: false };
+    const editor = () =>
+      document
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+    await using screen = await render(filePreview(relativePath));
+    await vi.waitFor(() => expect(editor()).toBeTruthy());
+    await userEvent.click(editor()!);
+    await userEvent.keyboard("hello");
+    await vi.waitFor(() => expect(state.optimistic?.contents).toBe("hello"));
+    expect(state.writeFile).not.toHaveBeenCalled();
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}s{/Meta}" : "{Control>}s{/Control}",
+    );
+    await vi.waitFor(() =>
+      expect(state.writeFile).toHaveBeenCalledWith({
+        environmentId,
+        input: {
+          cwd: "/workspace",
+          relativePath,
+          hostEditPath,
+          contents: "hello",
+          ifRevisions: [],
+        },
+      }),
+    );
+    await userEvent.keyboard("x");
+    await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+    await vi.waitFor(() => expect(state.writeFile).toHaveBeenCalledTimes(2));
+  });
+
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
     const style = document.createElement("style");
@@ -663,7 +780,7 @@ describe("source file scroll", () => {
       (_, i) =>
         `Line ${i + 1}. ${"Notes that wrap across the preview. ".repeat(2 + ((i * 7) % 9))}`,
     ).join("\n");
-    // A file outside the workspace is read-only, which CodeView renders.
+    // Servers without host editing support omit the destination.
     const hostFile = (reveal: { line: number; requestId: number } | null) => {
       const relativePath = "/outside/notes.txt";
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };

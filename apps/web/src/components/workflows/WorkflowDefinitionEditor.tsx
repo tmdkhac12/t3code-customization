@@ -27,12 +27,8 @@ import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import newWorkflow from "./newWorkflow.js.template?raw";
-import {
-  type DiskChange,
-  diskChange,
-  isSaveChord,
-  staleAfterSave,
-} from "./WorkflowDefinitionEditor.logic";
+import { isSaveChord } from "@t3tools/shared/keybindingMatching";
+import { type DiskChange, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 
 type DefinitionEditor = Editor<"file", undefined, undefined>;

@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -917,6 +918,33 @@ describe("thread context authorization", () => {
       }),
   );
 });
+
+it.effect("requires terminal access to write a host file even for workspace editors", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.projectsWriteFile;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          group.toLayerHandler(method, ({ relativePath }) => Effect.succeed({ relativePath })),
+          RpcAuthorization.layer([AuthFilesystemReadScope, AuthFilesystemWriteScope]),
+        ),
+      ),
+    );
+    const input = { cwd: "/repo", relativePath: "text", contents: "change" };
+    yield* client[method](input);
+    const hostEditPath = "/home/user/.bashrc";
+    expect(
+      yield* client[method]({ ...input, relativePath: hostEditPath, hostEditPath }).pipe(
+        Effect.flip,
+      ),
+    ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+  }),
+);
 
 it.effect("separates host file URLs from readable attachment URLs", () =>
   Effect.gen(function* () {

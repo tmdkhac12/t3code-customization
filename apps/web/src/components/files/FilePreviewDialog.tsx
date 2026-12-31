@@ -30,6 +30,10 @@ import {
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { FileLinkOpenerContext } from "./fileLinkOpener";
+import { confirmHostFileClose } from "./fileSaveSessions";
+import { getUnsavedProjectFile } from "./projectFilesQueryState";
+import { isHostPath } from "@t3tools/shared/path";
+import { useBlocker } from "@tanstack/react-router";
 import {
   isMarkdownPreviewFile,
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
@@ -171,7 +175,34 @@ export function FilePreviewDialogHost(props: {
   const threadKey = scopedThreadKey(threadRef);
   const file = useThreadOverlay(filePreviewDialogAtom, threadKey);
   const open = file !== null && workspaceRoot !== undefined && projectName !== null;
-  const doc = useOwnerWindow().document;
+  const view = useOwnerWindow();
+  const doc = view.document;
+  const hostTarget =
+    open && isHostPath(file.relativePath)
+      ? {
+          environmentId: threadRef.environmentId,
+          cwd: workspaceRoot,
+          relativePath: file.relativePath,
+        }
+      : null;
+  const hasDraft = () =>
+    hostTarget !== null &&
+    !!getUnsavedProjectFile(hostTarget.environmentId, hostTarget.cwd, hostTarget.relativePath)?.data
+      .hostEditPath;
+  const leaveFile = (leave: () => void) => {
+    if (!hostTarget || !hasDraft()) return leave();
+    void confirmHostFileClose([hostTarget], props.onPendingChange, view).then((confirmed) => {
+      if (confirmed && appAtomRegistry.get(filePreviewDialogAtom)?.value === file) leave();
+    });
+  };
+  useBlocker({
+    disabled: !hostTarget,
+    enableBeforeUnload: false,
+    shouldBlockFn: async () =>
+      hostTarget !== null &&
+      hasDraft() &&
+      !(await confirmHostFileClose([hostTarget], props.onPendingChange, view)),
+  });
   const [opener, setOpener] = useState(() => readOpener(doc));
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -204,9 +235,12 @@ export function FilePreviewDialogHost(props: {
         const inSearch = isElementOfAnyWindow(source) && source.closest("[data-search-panel]");
         if (eventDetails.reason === "escape-key" && eventDetails.event.defaultPrevented && inSearch)
           return eventDetails.cancel();
-        // A link clicked in the dialog may still be looking up its file; it must not reopen this.
-        useRightPanelStore.getState().markUserAction(threadRef);
-        closeThreadOverlay(filePreviewDialogAtom);
+        if (hasDraft()) eventDetails.cancel();
+        leaveFile(() => {
+          // A link clicked in the dialog may still be looking up its file; it must not reopen this.
+          useRightPanelStore.getState().markUserAction(threadRef);
+          closeThreadOverlay(filePreviewDialogAtom);
+        });
       }}
     >
       <DialogPopup
@@ -231,7 +265,9 @@ export function FilePreviewDialogHost(props: {
                 <T>Open in panel</T>
               </Button>
             </div>
-            <FileLinkOpenerContext value={openFileLinkFromChat}>
+            <FileLinkOpenerContext
+              value={(ref, path, line) => leaveFile(() => openFileLinkFromChat(ref, path, line))}
+            >
               <Suspense fallback={null}>
                 <FilePreviewPanel
                   dialog
@@ -250,8 +286,10 @@ export function FilePreviewDialogHost(props: {
                   onSettleReveal={(relativePath, revealRequestId) =>
                     settleDialogFileReveal(threadKey, relativePath, revealRequestId)
                   }
-                  onOpenFile={(path) => openFileLinkFromChat(threadRef, path, undefined)}
-                  onNavigateFolder={(path) => openPanelFile(path || ".")}
+                  onOpenFile={(path) =>
+                    leaveFile(() => openFileLinkFromChat(threadRef, path, undefined))
+                  }
+                  onNavigateFolder={(path) => leaveFile(() => openPanelFile(path || "."))}
                   folderTrail={undefined}
                   onPendingChange={props.onPendingChange}
                   selectedFilePending={props.pendingSurfaceIds.has(`file:${file.relativePath}`)}

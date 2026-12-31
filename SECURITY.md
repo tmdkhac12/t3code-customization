@@ -66,7 +66,8 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    arbitrary hosts (SSRF).
 8. **Client-side code execution.** Untrusted content running script in the web
    origin, the desktop renderer, or with access to preload or IPC.
-9. **Filesystem writes escaping workspace path rules.** Reads are separate:
+9. **Filesystem writes escaping workspace path rules.** Editing an existing host text file by
+   explicit path requires `terminal:operate`, `filesystem:read` and `filesystem:write`.
    `filesystem:read` intentionally covers the whole OS account.
 
 ## Intended, not vulnerabilities

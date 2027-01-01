@@ -45,6 +45,10 @@ jobs:
         with:
           install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
+      # Public identifiers; without them the builds hide T3 Connect.
+      - name: Set T3 Connect public configuration
+        run: cp .env.example .env
+
       - name: Build desktop/server/web JS bundle
         env:
           T3CODE_TELEMETRY_CHANNEL: dev
@@ -267,6 +271,10 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/mobile...
+
+      # Public identifiers; without them the builds hide T3 Connect.
+      - name: Set T3 Connect public configuration
+        run: cp .env.example .env
 
       - name: Expose pnpm on PATH
         shell: bash
